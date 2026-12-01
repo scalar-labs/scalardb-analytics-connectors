@@ -11,12 +11,11 @@
 
 use std::collections::BTreeMap;
 
-use analytics_types::arrow_schema::DataType;
-use arrow_array::{Array, Decimal128Array, Int64Array, RecordBatch};
+use arrow_array::{Decimal128Array, RecordBatch};
 use connector_sdk::{ConnectorError, NameFilter, NamespacePath, TableEntry};
 use connector_sql::{
     SqlDialect,
-    catalog::{required, text, unexpected_catalog_result},
+    catalog::{column, required, text, unexpected_catalog_result},
 };
 
 use super::source_metadata::{SnowflakeColumn, SnowflakeTable, table_kind};
@@ -363,38 +362,26 @@ fn read_columns(
 
 /// The values of an integer catalog column, with NULL as `None`.
 ///
-/// The driver returns Snowflake's `NUMBER` columns as `Decimal128` of their
-/// declared scale, which is 0 for every integer column the statements here
-/// select.
+/// With `use_high_precision`, the driver returns Snowflake's `NUMBER`
+/// columns as `Decimal128` of their declared scale, which is 0 for every
+/// integer column the statements here select, from query results and from
+/// `SHOW` results alike.
 pub(crate) fn integers(
     batch: &RecordBatch,
     index: usize,
 ) -> Result<Vec<Option<i64>>, ConnectorError> {
-    let column = batch
-        .columns()
-        .get(index)
-        .ok_or_else(unexpected_catalog_result)?;
-    match column.data_type() {
-        DataType::Decimal128(_, 0) => column
-            .as_any()
-            .downcast_ref::<Decimal128Array>()
-            .ok_or_else(unexpected_catalog_result)?
-            .iter()
-            .map(|value| {
-                value
-                    .map(|value| i64::try_from(value).map_err(|_| unexpected_catalog_result()))
-                    .transpose()
-            })
-            .collect(),
-        DataType::Int64 => Ok(column
-            .as_any()
-            .downcast_ref::<Int64Array>()
-            .ok_or_else(unexpected_catalog_result)?
-            .iter()
-            .collect()),
-        DataType::Null => Ok(vec![None; column.len()]),
-        _ => Err(unexpected_catalog_result()),
+    let numbers = column::<Decimal128Array>(batch, index)?;
+    if numbers.scale() != 0 {
+        return Err(unexpected_catalog_result());
     }
+    numbers
+        .iter()
+        .map(|value| {
+            value
+                .map(|value| i64::try_from(value).map_err(|_| unexpected_catalog_result()))
+                .transpose()
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -822,19 +809,21 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn integers_are_read_from_scale_zero_decimals_and_int64() {
+    fn integers_are_read_from_scale_zero_decimals() {
+        let scaled: ArrayRef = Arc::new(
+            Decimal128Array::from(vec![Some(70), None])
+                .with_precision_and_scale(9, 1)
+                .unwrap(),
+        );
         let batch = RecordBatch::try_from_iter([
             ("a", number_column(&[Some(7), None])),
-            (
-                "b",
-                Arc::new(Int64Array::from(vec![Some(-1), None])) as ArrayRef,
-            ),
+            ("b", scaled),
             ("c", text_column(&[Some("1"), None])),
         ])
         .unwrap();
         assert_eq!(integers(&batch, 0).unwrap(), [Some(7), None]);
-        assert_eq!(integers(&batch, 1).unwrap(), [Some(-1), None]);
-        assert!(integers(&batch, 2).is_err());
-        assert!(integers(&batch, 3).is_err());
+        for index in 1..4 {
+            assert!(integers(&batch, index).is_err(), "{index}");
+        }
     }
 }
