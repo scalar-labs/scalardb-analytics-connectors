@@ -17,7 +17,7 @@ to verify, and [Known limitations](#known-limitations) lists each item; the
 | --- | --- |
 | ADBC driver | `adbc_driver_snowflake`, the ADBC Driver Foundry Driver for Snowflake, loaded through its driver manifest `adbc_driver_snowflake.toml` in the library's ADBC driver directory |
 | Supported driver versions | `>=1.16.0, <1.17.0` |
-| Connection options | `account`, `user`, `password` (secret), `token` (secret), `private_key` (secret), `private_key_password` (secret), `warehouse`, `role`, and `database` |
+| Connection options | `account`, `user`, `password` (secret), `token` (secret), `private_key` (secret), `warehouse`, `role`, and `database` |
 | Fixed session settings | `ALTER SESSION SET TIMEZONE = 'UTC', QUOTED_IDENTIFIERS_IGNORE_CASE = FALSE, ABORT_DETACHED_QUERY = TRUE`, run when a session opens |
 | Fixed driver options | `use_high_precision=true`, `max_timestamp_precision=nanoseconds_error_on_overflow`, `disable_telemetry=true`, `stream_retry_enabled=false` |
 
@@ -29,14 +29,19 @@ authenticates with exactly one of:
 
 - `password`, as Snowflake authentication (`auth_snowflake`);
 - `token`, a programmatic access token (`auth_pat`);
-- `private_key`, a PKCS#8 private key in PEM, beginning with
-  `-----BEGIN PRIVATE KEY-----` or `-----BEGIN ENCRYPTED PRIVATE KEY-----`,
-  for key-pair authentication (`auth_jwt`), with `private_key_password` for
-  an encrypted key.
+- `private_key`, an unencrypted PKCS#8 RSA private key in PEM, beginning
+  with `-----BEGIN PRIVATE KEY-----`, for key-pair authentication
+  (`auth_jwt`).
 
-Any other combination, a host name given as `account`, or a key in another
-PEM form, such as PKCS#1 `RSA PRIVATE KEY`, is `invalid settings`. A key the
-driver cannot read is `invalid settings` when the Data Source opens. OAuth,
+Any other combination, a host name given as `account`, or another key, such
+as an encrypted key, a PKCS#1 `RSA PRIVATE KEY`, or a key of another
+algorithm, is `invalid settings`. The connector checks the key's algorithm
+itself because the driver assumes RSA without checking: another key type
+panics inside the driver, which then refuses every call for the rest of the
+process. Encrypted keys are not accepted because the driver would send the
+passphrase to Snowflake as a session parameter; decrypt the key before
+passing it. An RSA key the driver still cannot read is `invalid settings`
+when the Data Source opens. OAuth,
 SSO, workload identity federation, and multi-factor authentication are not
 offered. Key-pair authentication is what Snowflake recommends for service
 users; Snowflake is phasing out sign-ins with a password alone.
@@ -59,8 +64,8 @@ The connection options map to the driver's options in one function,
 `SnowflakeOptions::driver_options`: `adbc.snowflake.sql.account`, `username`,
 `adbc.snowflake.sql.auth_type`, `password`,
 `adbc.snowflake.sql.client_option.auth_token`,
-`adbc.snowflake.sql.client_option.jwt_private_key_pkcs8_value` and
-`_password`, `adbc.snowflake.sql.warehouse`, and `adbc.snowflake.sql.role`.
+`adbc.snowflake.sql.client_option.jwt_private_key_pkcs8_value`,
+`adbc.snowflake.sql.warehouse`, and `adbc.snowflake.sql.role`.
 The library's connection timeout becomes the driver's `login_timeout`, which
 limits logging in, retries included. It does not become the driver's
 `client_timeout`, which limits every HTTP request of the session: query
@@ -251,12 +256,12 @@ such as `NUMBER(38,0)`, `TEXT(16777216) COLLATE 'en-ci'`, or
 | --- | --- | --- | --- |
 | `NUMBER(p,s)`, including `INT`, `BIGINT`, and the other integer aliases as `NUMBER(38,0)` | `Decimal(p, s)` | The same | Comparisons with a `Decimal` of the same precision and scale |
 | `FLOAT` (every alias, 64-bit) | `Double` | The same: NaN equals NaN and is larger than any other value, and -0 equals 0 | Comparisons with a `Double` |
-| `TEXT` without a collation, including `CHAR(n)` | `Text` | The same: UTF-8 bytes, and trailing spaces count; `CHAR` values are not padded | Comparisons with `Text` |
+| `TEXT` without a collation, including `CHAR(n)` | `Text` | The same: UTF-8 bytes, and trailing spaces count; `CHAR` values are not padded | Comparisons with `Text`, on tables, not views |
 | `TEXT` with a collation | `Text` | Every collation specification folds case or accents, ignores trailing spaces (`rtrim`), or orders by locale | None |
 | `BINARY` | `Blob` | The same | None |
 | `BOOLEAN` | `Boolean` | The same | Comparisons with a `Boolean` |
 | `DATE` | `Date` | The same | Comparisons with a `Date` from 0001-01-01 to 9999-12-31 |
-| `TIME(p)`, p 0, 3, 6, or 9 | `Time`; a value with digits below a microsecond is a `data` error | The same | None |
+| `TIME(p)` | `Time`; a value with digits below a microsecond is a `data` error; covered only for p 0, 3, 6, or 9 ([Coverage](#coverage)) | The same | None |
 | `TIMESTAMP_NTZ(p)` | `Timestamp`; as `TIME` | The same | Comparisons with a `Timestamp` in years 1 to 9999 |
 | `TIMESTAMP_LTZ(p)` | `TimestampTz` (the instant); as `TIME` | The same: by instant | Comparisons with a `TimestampTz` in years 1 to 9999 |
 | `TIMESTAMP_TZ(p)` | `TimestampTz` (the instant; the offset is lost); as `TIME` | The same: by instant | Comparisons with a `TimestampTz` in years 1 to 9999 |
@@ -274,8 +279,11 @@ text; `GEOGRAPHY`, `GEOMETRY`, `VECTOR`, `FILE`, `DECFLOAT`, `UUID`, and the
 other types without an Analytics type.
 
 Whether a text column compares as bytes is read from `COLLATION_NAME`: a
-column without one compares its UTF-8 bytes, so its comparisons run
-remotely, and any collation specification keeps them local. That a NULL
+table column without one compares its UTF-8 bytes, so its comparisons run
+remotely, and any collation specification keeps them local. Text
+comparisons on views and materialized views always stay local: a view's
+column takes its collation from its query, such as a `COLLATE` expression
+or a collated column, which `INFORMATION_SCHEMA` is not known to report. That a NULL
 `COLLATION_NAME` means byte comparison, and that a column created under a
 `DEFAULT_DDL_COLLATION` shows that collation in `COLLATION_NAME`, are to
 verify; the conformance suite filters on columns of each kind.
@@ -351,7 +359,10 @@ suite where it can be:
   `DEFAULT_DDL_COLLATION` shows in `COLLATION_NAME`
   ([Type mapping](#type-mapping));
 - that Snowflake compares NaN as equal to itself and above every number, and
-  -0 as equal to 0, as it documents;
+  -0 as equal to 0, as it documents, and reads a literal in exponent
+  notation, such as `1e-1`, as `FLOAT`;
+- whether a view column's `COLLATION_NAME` reports the collation of its
+  query, which would let text comparisons on views run remotely;
 - the error numbers the error table reads, below;
 - the cancellation described below, including that dropping the read's
   stream stops its downloads;
@@ -445,7 +456,7 @@ missing:
 | --- | --- |
 | `SNOWFLAKE_TEST_ACCOUNT` | The account identifier |
 | `SNOWFLAKE_TEST_USER` | The login name |
-| `SNOWFLAKE_TEST_PASSWORD`, `SNOWFLAKE_TEST_TOKEN`, or `SNOWFLAKE_TEST_PRIVATE_KEY` | Exactly one credential; `SNOWFLAKE_TEST_PRIVATE_KEY_PASSWORD` with an encrypted key |
+| `SNOWFLAKE_TEST_PASSWORD`, `SNOWFLAKE_TEST_TOKEN`, or `SNOWFLAKE_TEST_PRIVATE_KEY` | Exactly one credential; the key unencrypted PKCS#8 RSA in PEM |
 | `SNOWFLAKE_TEST_WAREHOUSE` | The warehouse the suite runs on |
 | `SNOWFLAKE_TEST_ROLE` | Optional; the role, if not the user's default |
 | `SNOWFLAKE_TEST_DATABASE` | A database the fixture creates its schemas in |
