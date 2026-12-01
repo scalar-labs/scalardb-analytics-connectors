@@ -132,7 +132,8 @@ pub(crate) fn table_list(
 ///
 /// Each database's tables and columns are read with one statement each, and
 /// the keys with three `SHOW` commands per schema that holds a requested
-/// table.
+/// table. A database or schema that goes away, or that the role loses
+/// access to, during the request leaves its tables not found.
 pub(crate) fn table_metadata(
     catalog: Catalog<'_, '_>,
     tables: &[TableReference],
@@ -155,7 +156,11 @@ pub(crate) fn table_metadata(
             Err(error) if unreadable_database(&error) => continue,
             Err(error) => return Err(error),
         };
-        let columns = catalog.query(information_schema::columns_sql(database, &requested))?;
+        let columns = match catalog.query(information_schema::columns_sql(database, &requested)) {
+            Ok(columns) => columns,
+            Err(error) if unreadable_database(&error) => continue,
+            Err(error) => return Err(error),
+        };
         let mut database_tables = information_schema::source_metadata(&rows, &columns)?;
         let keyed_schemas: BTreeSet<String> = database_tables
             .values()
@@ -164,12 +169,21 @@ pub(crate) fn table_metadata(
             .collect();
         for schema in keyed_schemas {
             let [primary, unique, imported] = keys::keys_sql(database, &schema);
-            let results = [
-                catalog.query(primary)?,
-                catalog.query(unique)?,
-                catalog.query(imported)?,
-            ];
-            keys::add_keys(&mut database_tables, results.each_ref().map(Vec::as_slice))?;
+            let results = [primary, unique, imported]
+                .into_iter()
+                .map(|sql| catalog.query(sql))
+                .collect::<Result<Vec<_>, _>>();
+            match results {
+                Ok(results) => keys::add_keys(
+                    &mut database_tables,
+                    [&results[0][..], &results[1][..], &results[2][..]],
+                )?,
+                // The schema went away after its tables were read.
+                Err(error) if unreadable_database(&error) => {
+                    database_tables.retain(|(_, table_schema, _), _| *table_schema != schema);
+                }
+                Err(error) => return Err(error),
+            }
         }
         read.extend(database_tables);
     }
