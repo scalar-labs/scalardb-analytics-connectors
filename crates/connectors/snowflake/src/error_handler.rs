@@ -33,6 +33,10 @@ mod number {
     pub(super) const SERVICE_UNAVAILABLE: i32 = 260_007;
 }
 
+/// The vendor code the driver gives an error that is no Snowflake error:
+/// ADBC's marker that the error carries driver-specific details.
+const NO_SNOWFLAKE_NUMBER: i32 = i32::MIN;
+
 /// How gosnowflake words a request it stopped retrying, which carries no
 /// cause but an HTTP status when one arrived: `timeout after 10s and 8
 /// attempts. HTTP Status: 503. Hanging?`.
@@ -155,7 +159,8 @@ fn unreadable_private_key(status: AdbcStatus, message: &str) -> Option<ErrorClas
 /// status, `data-source`; without a response, and any request whose
 /// connection failed, `connection`. All are retryable.
 fn failed_request(sqlstate: &[u8; 5], vendor_code: i32, message: &str) -> Option<ErrorClass> {
-    if vendor_code != 0 || !matches!(sqlstate, [0, 0, 0, 0, 0] | b"00000") {
+    let no_number = matches!(vendor_code, 0 | NO_SNOWFLAKE_NUMBER);
+    if !no_number || !matches!(sqlstate, [0, 0, 0, 0, 0] | b"00000") {
         return None;
     }
     if message.contains(RETRIES_EXHAUSTED) && message.contains(" attempts") {
@@ -398,6 +403,17 @@ mod tests {
                 "{message}"
             );
         }
+        // The driver marks such errors with ADBC's private vendor code.
+        assert_eq!(
+            kind(
+                Status::Internal,
+                NO_SQLSTATE,
+                NO_SNOWFLAKE_NUMBER,
+                "Post \"https://myorg-myaccount.snowflakecomputing.com:443/queries/v1/\
+                 query-request\": unexpected EOF"
+            ),
+            (ErrorKind::Connection, true)
+        );
         // The same words in a Snowflake error decide nothing.
         assert_eq!(
             kind(
