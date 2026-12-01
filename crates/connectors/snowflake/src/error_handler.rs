@@ -37,6 +37,10 @@ mod number {
 /// ADBC's marker that the error carries driver-specific details.
 const NO_SNOWFLAKE_NUMBER: i32 = i32::MIN;
 
+/// How the driver words a timestamp outside the nanosecond range, 1677 to
+/// 2262, which it reports instead of letting the value overflow.
+const NANOSECOND_OVERFLOW: &str = "overflows when converted to nanoseconds";
+
 /// How gosnowflake words a request it stopped retrying, which carries no
 /// cause but an HTTP status when one arrived: `timeout after 10s and 8
 /// attempts. HTTP Status: 503. Hanging?`.
@@ -84,9 +88,15 @@ impl ErrorHandler for SnowflakeErrorHandler {
     }
 }
 
-/// Classifies a Snowflake error by its number and SQLSTATE, a private key
-/// the driver cannot read, and a failed request by its text; `None` leaves
-/// it to the SQLSTATE classes and the ADBC status.
+/// Classifies a Snowflake error by its number and SQLSTATE, and by their
+/// text a timestamp the driver cannot read in nanoseconds, a private key it
+/// cannot read, and a failed request; `None` leaves it to the SQLSTATE
+/// classes and the ADBC status.
+///
+/// The driver reports a timestamp it cannot read with an ADBC status only
+/// when the value is in a result's first Arrow record; later in a result
+/// it arrives as text alone, which `connector-adbc` reports as
+/// `data-source` without consulting this table.
 ///
 /// A missing table, schema, or database is `not found`, not `does not
 /// exist`, because Snowflake reports an object the role holds no privilege
@@ -130,6 +140,17 @@ pub(crate) fn classify(
         _ => None,
     };
     by_number
+        .or_else(|| {
+            let overflow = message.contains(NANOSECOND_OVERFLOW);
+            (overflow && is_driver_error(sqlstate, vendor_code)).then(|| {
+                ErrorClass::new(
+                    ErrorKind::Data,
+                    false,
+                    "a timestamp of precision 7 to 9 is outside the years 1677 to 2262, \
+                     which the driver reads in nanoseconds",
+                )
+            })
+        })
         .or_else(|| unreadable_private_key(status, message))
         .or_else(|| failed_request(sqlstate, vendor_code, message))
 }
@@ -159,8 +180,7 @@ fn unreadable_private_key(status: AdbcStatus, message: &str) -> Option<ErrorClas
 /// status, `data-source`; without a response, and any request whose
 /// connection failed, `connection`. All are retryable.
 fn failed_request(sqlstate: &[u8; 5], vendor_code: i32, message: &str) -> Option<ErrorClass> {
-    let no_number = matches!(vendor_code, 0 | NO_SNOWFLAKE_NUMBER);
-    if !no_number || !matches!(sqlstate, [0, 0, 0, 0, 0] | b"00000") {
+    if !is_driver_error(sqlstate, vendor_code) {
         return None;
     }
     if message.contains(RETRIES_EXHAUSTED) && message.contains(" attempts") {
@@ -182,6 +202,12 @@ fn failed_request(sqlstate: &[u8; 5], vendor_code: i32, message: &str) -> Option
         .iter()
         .any(|request| message.contains(request))
         .then(connection_failed)
+}
+
+/// Whether an error is the driver's or gosnowflake's own rather than
+/// Snowflake's: it has no Snowflake error number and no SQLSTATE.
+fn is_driver_error(sqlstate: &[u8; 5], vendor_code: i32) -> bool {
+    matches!(vendor_code, 0 | NO_SNOWFLAKE_NUMBER) && matches!(sqlstate, [0, 0, 0, 0, 0] | b"00000")
 }
 
 fn connection_failed() -> ErrorClass {
@@ -423,6 +449,31 @@ mod tests {
                 &snowflake(904, "42000", "invalid identifier 'Post \"http'")
             ),
             (ErrorKind::Internal, false)
+        );
+    }
+
+    #[test]
+    fn a_timestamp_outside_the_nanosecond_range_is_a_data_error() {
+        let message = "timestamp 0001-01-01 00:00:00 +0000 UTC overflows when converted to \
+                       nanoseconds";
+        assert_eq!(
+            kind(Status::Internal, NO_SQLSTATE, NO_SNOWFLAKE_NUMBER, message),
+            (ErrorKind::Data, false)
+        );
+        // The same words in a Snowflake error decide nothing.
+        assert_eq!(
+            kind(
+                Status::Internal,
+                b"22018",
+                100_038,
+                &snowflake(
+                    100_038,
+                    "22018",
+                    "Numeric value 'overflows when converted to \
+                                               nanoseconds' is not recognized"
+                )
+            ),
+            (ErrorKind::DataSource, false)
         );
     }
 
