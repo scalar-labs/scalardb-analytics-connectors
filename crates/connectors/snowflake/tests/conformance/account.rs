@@ -24,8 +24,8 @@ use tokio::runtime::Runtime;
 
 /// The variables that name the account; a credential is one of
 /// `SNOWFLAKE_TEST_PASSWORD`, `SNOWFLAKE_TEST_TOKEN`, or
-/// `SNOWFLAKE_TEST_PRIVATE_KEY`, with `SNOWFLAKE_TEST_PRIVATE_KEY_PASSWORD`
-/// for an encrypted key, and `SNOWFLAKE_TEST_ROLE` is optional.
+/// `SNOWFLAKE_TEST_PRIVATE_KEY` (an unencrypted PKCS#8 RSA key in PEM), and
+/// `SNOWFLAKE_TEST_ROLE` is optional.
 const TARGET_VARIABLES: [&str; 4] = [
     "SNOWFLAKE_TEST_ACCOUNT",
     "SNOWFLAKE_TEST_USER",
@@ -37,10 +37,7 @@ const TARGET_VARIABLES: [&str; 4] = [
 pub enum Credential {
     Password(String),
     Token(String),
-    PrivateKey {
-        key: String,
-        password: Option<String>,
-    },
+    PrivateKey(String),
 }
 
 /// The account, its warehouse, and the pre-made database the fixture
@@ -73,10 +70,7 @@ impl Account {
         ) {
             (Some(password), None, None) => Some(Credential::Password(password)),
             (None, Some(token), None) => Some(Credential::Token(token)),
-            (None, None, Some(key)) => Some(Credential::PrivateKey {
-                key,
-                password: variable("SNOWFLAKE_TEST_PRIVATE_KEY_PASSWORD"),
-            }),
+            (None, None, Some(key)) => Some(Credential::PrivateKey(key)),
             _ => {
                 missing.push(
                     "exactly one of SNOWFLAKE_TEST_PASSWORD, SNOWFLAKE_TEST_TOKEN, or \
@@ -127,14 +121,7 @@ impl Account {
         match credential {
             Credential::Password(password) => options.push(("password", password.clone())),
             Credential::Token(token) => options.push(("token", token.clone())),
-            Credential::PrivateKey { key, password } => {
-                options.push(("private_key", key.clone()));
-                options.extend(
-                    password
-                        .clone()
-                        .map(|password| ("private_key_password", password)),
-                );
-            }
+            Credential::PrivateKey(key) => options.push(("private_key", key.clone())),
         }
         options
             .into_iter()
@@ -196,18 +183,12 @@ impl Account {
                 options.push(option("adbc.snowflake.sql.auth_type", "auth_pat"));
                 options.push(option("adbc.snowflake.sql.client_option.auth_token", token));
             }
-            Credential::PrivateKey { key, password } => {
+            Credential::PrivateKey(key) => {
                 options.push(option("adbc.snowflake.sql.auth_type", "auth_jwt"));
                 options.push(option(
                     "adbc.snowflake.sql.client_option.jwt_private_key_pkcs8_value",
                     key,
                 ));
-                options.extend(password.as_deref().map(|password| {
-                    option(
-                        "adbc.snowflake.sql.client_option.jwt_private_key_pkcs8_password",
-                        password,
-                    )
-                }));
             }
         }
         let database = driver

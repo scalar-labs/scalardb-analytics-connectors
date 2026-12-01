@@ -166,8 +166,7 @@ fn unreadable_private_key(status: AdbcStatus, message: &str) -> Option<ErrorClas
         ErrorClass::new(
             ErrorKind::InvalidSettings,
             false,
-            "the `private_key` option is not a PKCS#8 RSA private key the driver can read, \
-             or `private_key_password` does not decrypt it",
+            "the `private_key` option is not a PKCS#8 RSA private key the driver can read",
         )
     })
 }

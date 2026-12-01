@@ -40,7 +40,7 @@ fn the_snowflake_connector_is_described_and_validates_its_options() {
             .unwrap()
             .clone()
     };
-    for key in ["password", "token", "private_key", "private_key_password"] {
+    for key in ["password", "token", "private_key"] {
         assert_eq!(option(key)["secret"], true, "{key}");
     }
     assert_eq!(option("account")["required"], true);

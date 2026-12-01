@@ -33,10 +33,10 @@ use connector_snowflake::{CONNECTOR, SnowflakeConnector};
 
 const PASSWORD: &str = "snowflake-driver-test-password";
 const TOKEN: &str = "snowflake-driver-test-token";
-/// A PEM block the driver decodes but cannot read as a PKCS#8 key.
-const UNREADABLE_KEY: &str =
-    "-----BEGIN PRIVATE KEY-----\nZHJpdmVyLXRlc3Qta2V5LWJvZHk=\n-----END PRIVATE KEY-----\n";
-const KEY_BODY: &str = "ZHJpdmVyLXRlc3Qta2V5LWJvZHk=";
+/// A PKCS#8 block of the RSA algorithm, which the connector accepts, whose
+/// three key bytes the driver cannot read as an RSA key.
+const UNREADABLE_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMBcCAQAwDQYJKoZIhvcNAQEBBQAEA6q7zA==\n-----END PRIVATE KEY-----\n";
+const KEY_BODY: &str = "MBcCAQAwDQYJKoZIhvcNAQEBBQAEA6q7zA==";
 
 /// Set in a child process, which then runs its case.
 const CHILD: &str = "SNOWFLAKE_DRIVER_TEST_CHILD";

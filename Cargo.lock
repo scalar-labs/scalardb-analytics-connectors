@@ -681,6 +681,7 @@ dependencies = [
  "adbc_driver_manager",
  "analytics-types",
  "arrow-array",
+ "base64 0.22.1",
  "connector-adbc",
  "connector-sdk",
  "connector-sql",

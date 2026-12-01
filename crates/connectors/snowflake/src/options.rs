@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use adbc_core::options::{OptionDatabase, OptionValue as AdbcOptionValue};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use connector_sdk::{
     ConnectionOptions, ConnectorError, ErrorKind, OptionDescriptor, OptionValue, OptionValueType,
     SecretString,
@@ -17,7 +18,6 @@ const USER: &str = "user";
 const PASSWORD: &str = "password";
 const TOKEN: &str = "token";
 const PRIVATE_KEY: &str = "private_key";
-const PRIVATE_KEY_PASSWORD: &str = "private_key_password";
 const WAREHOUSE: &str = "warehouse";
 const ROLE: &str = "role";
 const DATABASE: &str = "database";
@@ -26,10 +26,15 @@ const DATABASE: &str = "database";
 /// not include.
 const HOST_DOMAIN: &str = ".snowflakecomputing.com";
 
-/// The PEM labels of a PKCS#8 private key, unencrypted and encrypted, which
-/// the driver reads.
-const PKCS8_LABEL: &str = "-----BEGIN PRIVATE KEY-----";
-const ENCRYPTED_PKCS8_LABEL: &str = "-----BEGIN ENCRYPTED PRIVATE KEY-----";
+/// The PEM boundaries of an unencrypted PKCS#8 private key.
+const PKCS8_BEGIN: &str = "-----BEGIN PRIVATE KEY-----";
+const PKCS8_END: &str = "-----END PRIVATE KEY-----";
+
+/// The DER encoding of the object identifier of the `rsaEncryption`
+/// algorithm, 1.2.840.113549.1.1.1.
+const RSA_ENCRYPTION_OID: [u8; 11] = [
+    0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01,
+];
 
 /// Driver options fixed for every Data Source:
 ///
@@ -91,14 +96,8 @@ pub(crate) fn descriptors() -> Vec<OptionDescriptor> {
             PRIVATE_KEY,
             true,
             false,
-            "PKCS#8 private key in PEM, for key-pair authentication. Give exactly one of \
-             password, token, or private_key.",
-        ),
-        option(
-            PRIVATE_KEY_PASSWORD,
-            true,
-            false,
-            "Passphrase of an encrypted private_key.",
+            "Unencrypted PKCS#8 RSA private key in PEM, for key-pair authentication. \
+             Give exactly one of password, token, or private_key.",
         ),
         option(
             WAREHOUSE,
@@ -143,12 +142,9 @@ enum Authentication {
     Password(SecretString),
     /// A programmatic access token.
     Token(SecretString),
-    /// Key-pair authentication: a PKCS#8 private key in PEM, and the
-    /// passphrase of an encrypted one.
-    KeyPair {
-        private_key: SecretString,
-        password: Option<SecretString>,
-    },
+    /// Key-pair authentication: an unencrypted PKCS#8 RSA private key in
+    /// PEM.
+    KeyPair(SecretString),
 }
 
 impl SnowflakeOptions {
@@ -218,21 +214,12 @@ impl SnowflakeOptions {
                     token.expose(),
                 ));
             }
-            Authentication::KeyPair {
-                private_key,
-                password,
-            } => {
+            Authentication::KeyPair(private_key) => {
                 options.push(option("adbc.snowflake.sql.auth_type", "auth_jwt"));
                 options.push(option(
                     "adbc.snowflake.sql.client_option.jwt_private_key_pkcs8_value",
                     private_key.expose(),
                 ));
-                if let Some(password) = password {
-                    options.push(option(
-                        "adbc.snowflake.sql.client_option.jwt_private_key_pkcs8_password",
-                        password.expose(),
-                    ));
-                }
             }
         }
         if let Some(warehouse) = &self.warehouse {
@@ -257,51 +244,80 @@ impl SnowflakeOptions {
 }
 
 /// Reads the one authentication the options give: a password, a token, or
-/// a private key with its optional passphrase.
+/// a private key.
+///
+/// The private key must be an unencrypted PKCS#8 RSA key. The driver
+/// assumes an RSA key without checking, and another key type panics inside
+/// it, which disables the driver for the rest of the process; and it would
+/// send an encrypted key's passphrase to Snowflake as a session parameter.
 fn authentication(options: &ConnectionOptions) -> Result<Authentication, ConnectorError> {
     let password = secret(options, PASSWORD);
     let token = secret(options, TOKEN);
     let private_key = secret(options, PRIVATE_KEY);
-    let key_password = secret(options, PRIVATE_KEY_PASSWORD);
-    let given = [&password, &token, &private_key]
-        .iter()
-        .filter(|value| value.is_some())
-        .count();
-    if given != 1 {
-        return Err(invalid(format!(
-            "exactly one of the options `{PASSWORD}`, `{TOKEN}`, and `{PRIVATE_KEY}` is required"
-        )));
-    }
-    if key_password.is_some() && private_key.is_none() {
-        return Err(invalid(format!(
-            "option `{PRIVATE_KEY_PASSWORD}` is only accepted with `{PRIVATE_KEY}`"
-        )));
-    }
     Ok(match (password, token, private_key) {
-        (Some(password), _, _) => Authentication::Password(password),
-        (_, Some(token), _) => Authentication::Token(token),
-        (_, _, Some(private_key)) => {
-            let pem = private_key.expose().trim_start();
-            let encrypted = pem.starts_with(ENCRYPTED_PKCS8_LABEL);
-            if !encrypted && !pem.starts_with(PKCS8_LABEL) {
-                return Err(invalid(format!(
-                    "option `{PRIVATE_KEY}` must be a PKCS#8 private key in PEM, beginning \
-                     with `{PKCS8_LABEL}` or `{ENCRYPTED_PKCS8_LABEL}`"
-                )));
-            }
-            if encrypted && key_password.is_none() {
-                return Err(invalid(format!(
-                    "option `{PRIVATE_KEY_PASSWORD}` is required with an encrypted \
-                     `{PRIVATE_KEY}`"
-                )));
-            }
-            Authentication::KeyPair {
-                private_key,
-                password: key_password,
-            }
+        (Some(password), None, None) => Authentication::Password(password),
+        (None, Some(token), None) => Authentication::Token(token),
+        (None, None, Some(private_key)) if is_rsa_pkcs8(private_key.expose()) => {
+            Authentication::KeyPair(private_key)
         }
-        (None, None, None) => unreachable!("exactly one authentication is given"),
+        (None, None, Some(_)) => {
+            return Err(invalid(format!(
+                "option `{PRIVATE_KEY}` must be an unencrypted PKCS#8 RSA private key in PEM, \
+                 beginning with `{PKCS8_BEGIN}`"
+            )));
+        }
+        _ => {
+            return Err(invalid(format!(
+                "exactly one of the options `{PASSWORD}`, `{TOKEN}`, and `{PRIVATE_KEY}` is \
+                 required"
+            )));
+        }
     })
+}
+
+/// Whether `pem` is one unencrypted PKCS#8 PEM block whose key algorithm is
+/// `rsaEncryption`: a `PrivateKeyInfo` sequence of a version integer and an
+/// algorithm identifier sequence that starts with the algorithm's OID.
+fn is_rsa_pkcs8(pem: &str) -> bool {
+    let Some(body) = pem
+        .trim()
+        .strip_prefix(PKCS8_BEGIN)
+        .and_then(|rest| rest.strip_suffix(PKCS8_END))
+    else {
+        return false;
+    };
+    let text: String = body.split_ascii_whitespace().collect();
+    let Ok(der) = STANDARD.decode(text) else {
+        return false;
+    };
+    let algorithm = der_element(&der, 0x30)
+        .and_then(|(info, _)| der_element(info, 0x02))
+        .and_then(|(_, rest)| der_element(rest, 0x30));
+    algorithm.is_some_and(|(algorithm, _)| algorithm.starts_with(&RSA_ENCRYPTION_OID))
+}
+
+/// Splits one DER element of tag `tag` off the start of `input`: its
+/// contents and what follows it.
+fn der_element(input: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
+    let (&found, rest) = input.split_first()?;
+    if found != tag {
+        return None;
+    }
+    let (&first, rest) = rest.split_first()?;
+    let (length, rest) = if first < 0x80 {
+        (usize::from(first), rest)
+    } else {
+        let count = usize::from(first & 0x7F);
+        if count == 0 || count > std::mem::size_of::<usize>() || rest.len() < count {
+            return None;
+        }
+        let (bytes, rest) = rest.split_at(count);
+        let length = bytes
+            .iter()
+            .fold(0_usize, |length, byte| (length << 8) | usize::from(*byte));
+        (length, rest)
+    };
+    (rest.len() >= length).then(|| rest.split_at(length))
 }
 
 /// An optional name, which must not be empty when given.
@@ -347,11 +363,14 @@ mod tests {
 
     const PASSWORD_VALUE: &str = "snowflake-password-secret";
     const TOKEN_VALUE: &str = "snowflake-token-secret";
-    const KEY: &str =
-        "-----BEGIN PRIVATE KEY-----\nc2VjcmV0LWtleS1ib2R5\n-----END PRIVATE KEY-----\n";
+    /// A PKCS#8 `PrivateKeyInfo` of the `rsaEncryption` algorithm with three
+    /// bytes standing in for the key, which only its structure is checked
+    /// for.
+    const KEY: &str = "-----BEGIN PRIVATE KEY-----\nMBcCAQAwDQYJKoZIhvcNAQEBBQAEA6q7zA==\n-----END PRIVATE KEY-----\n";
+    /// The same structure for an elliptic-curve key.
+    const EC_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMBUCAQAwCwYHKoZIzj0CAQUABAOqu8w=\n-----END PRIVATE KEY-----\n";
     const ENCRYPTED_KEY: &str = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nZW5jcnlwdGVkLWJvZHk=\n\
                                  -----END ENCRYPTED PRIVATE KEY-----\n";
-    const KEY_PASSWORD: &str = "key-passphrase-secret";
 
     fn descriptor() -> ConnectorDescriptor {
         SnowflakeConnector::descriptor()
@@ -460,16 +479,42 @@ mod tests {
                 ("adbc.snowflake.sql.client_option.login_timeout", "1ms"),
             ])
         );
-        let options = parse(&with_base(&[
-            ("private_key", ENCRYPTED_KEY),
-            ("private_key_password", KEY_PASSWORD),
-        ]))
-        .unwrap();
-        let driver_options = driver_options(&options, None);
-        assert!(driver_options.contains(&(
-            "adbc.snowflake.sql.client_option.jwt_private_key_pkcs8_password".to_owned(),
-            KEY_PASSWORD.to_owned()
-        )));
+    }
+
+    #[test]
+    fn only_an_unencrypted_rsa_key_is_accepted() {
+        let wrapped = format!("\n  {}", KEY.replace("MBcCAQAw", "MBcC\nAQAw"));
+        assert!(parse(&with_base(&[("private_key", &wrapped)])).is_ok());
+        for key in [
+            EC_KEY,
+            ENCRYPTED_KEY,
+            "-----BEGIN RSA PRIVATE KEY-----\nMBcCAQAw\n-----END RSA PRIVATE KEY-----\n",
+            "-----BEGIN PRIVATE KEY-----\nnot base64!\n-----END PRIVATE KEY-----\n",
+            "-----BEGIN PRIVATE KEY-----\nMBcCAQAw\n-----END PRIVATE KEY-----\n",
+            "-----BEGIN PRIVATE KEY-----\nMBcCAQAwDQYJKoZIhvcNAQEBBQAEA6q7zA==\n",
+            "not a key",
+        ] {
+            let error = parse(&with_base(&[("private_key", key)])).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidSettings, "{key}");
+            assert!(
+                error.safe_message().contains("unencrypted PKCS#8 RSA"),
+                "{}",
+                error.safe_message()
+            );
+        }
+    }
+
+    #[test]
+    fn der_lengths_of_every_form_are_read() {
+        assert_eq!(
+            der_element(&[0x30, 0x01, 0xAA, 0xBB], 0x30),
+            Some((&[0xAA][..], &[0xBB][..]))
+        );
+        let long: Vec<u8> = [0x04, 0x81, 0x80].into_iter().chain([0; 0x80]).collect();
+        assert_eq!(der_element(&long, 0x04).map(|(c, _)| c.len()), Some(0x80));
+        assert_eq!(der_element(&[0x30, 0x02, 0xAA], 0x30), None);
+        assert_eq!(der_element(&[0x30, 0x80], 0x30), None);
+        assert_eq!(der_element(&[0x02, 0x00], 0x30), None);
     }
 
     #[test]
@@ -482,21 +527,9 @@ mod tests {
             ),
             (&[("token", TOKEN_VALUE), ("private_key", KEY)][..], "token"),
             (
-                &[
-                    ("password", PASSWORD_VALUE),
-                    ("private_key_password", KEY_PASSWORD),
-                ][..],
-                "private_key_password",
-            ),
-            (
-                &[("private_key", ENCRYPTED_KEY)][..],
-                "private_key_password",
-            ),
-            (
-                &[("private_key", "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n")][..],
+                &[("password", PASSWORD_VALUE), ("private_key", EC_KEY)][..],
                 "private_key",
             ),
-            (&[("private_key", "not a key")][..], "private_key"),
         ] {
             let error = parse(&with_base(extra)).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::InvalidSettings);
@@ -568,27 +601,21 @@ mod tests {
         for extra in [
             &[("password", PASSWORD_VALUE)][..],
             &[("token", TOKEN_VALUE)][..],
-            &[
-                ("private_key", ENCRYPTED_KEY),
-                ("private_key_password", KEY_PASSWORD),
-            ][..],
+            &[("private_key", KEY)][..],
         ] {
             let options = parse(&with_base(extra)).unwrap();
             let debug = format!("{options:?}");
-            for value in [PASSWORD_VALUE, TOKEN_VALUE, ENCRYPTED_KEY, KEY_PASSWORD] {
+            for value in [PASSWORD_VALUE, TOKEN_VALUE, KEY] {
                 assert!(!debug.contains(value), "{debug}");
             }
         }
         for extra in [
             &[("password", PASSWORD_VALUE), ("token", TOKEN_VALUE)][..],
             &[("private_key", "secret-key-text")][..],
-            &[
-                ("token", TOKEN_VALUE),
-                ("private_key_password", KEY_PASSWORD),
-            ][..],
+            &[("private_key", EC_KEY)][..],
         ] {
             let error = parse(&with_base(extra)).unwrap_err();
-            for value in [PASSWORD_VALUE, TOKEN_VALUE, "secret-key-text", KEY_PASSWORD] {
+            for value in [PASSWORD_VALUE, TOKEN_VALUE, "secret-key-text", "MBUCAQAw"] {
                 assert!(!error.safe_message().contains(value));
                 assert!(!format!("{error:?}").contains(value));
             }
@@ -606,7 +633,7 @@ mod tests {
                 .unwrap()
                 .secret
         };
-        for key in ["password", "token", "private_key", "private_key_password"] {
+        for key in ["password", "token", "private_key"] {
             assert!(secret(key), "{key}");
         }
         for key in ["account", "user", "warehouse", "role", "database"] {
