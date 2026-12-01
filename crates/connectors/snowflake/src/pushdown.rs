@@ -8,13 +8,16 @@ use connector_sdk::{
     TableReference,
 };
 
+use connector_sql::literal::MICROS_PER_DAY;
+
 use crate::{SnowflakeConnector, catalog::SnowflakeColumn};
 
 /// Facts about the read table, loaded from `INFORMATION_SCHEMA` for one
 /// planning call.
 pub struct PlanningFacts {
-    /// Whether the column at each base-schema position is `TEXT` without a
-    /// collation, whose values Snowflake compares as their UTF-8 bytes.
+    /// Whether the column at each base-schema position is a table's `TEXT`
+    /// column without a collation, whose values Snowflake compares as their
+    /// UTF-8 bytes.
     byte_ordered_text: Vec<bool>,
 }
 
@@ -22,9 +25,6 @@ pub struct PlanningFacts {
 /// for, in days since 1970-01-01: 0001-01-01 through 9999-12-31, the years a
 /// literal spells with four digits.
 const LITERAL_DAYS: std::ops::RangeInclusive<i32> = -719_162..=2_932_896;
-
-/// Microseconds in one day.
-const MICROS_PER_DAY: i64 = 86_400_000_000;
 
 /// Resolves the binding to a table and reads its current columns.
 ///
@@ -72,6 +72,7 @@ pub(crate) fn planning_facts(
             )));
         }
     };
+    let stored = TABLE_TYPES_WITH_STORED_COLLATIONS.contains(&metadata.table_type.as_str());
     let byte_ordered_text = base_schema
         .fields()
         .iter()
@@ -80,7 +81,7 @@ pub(crate) fn planning_facts(
                 .columns
                 .iter()
                 .find(|column| column.name == field.name())?;
-            Some(is_byte_ordered_text(column))
+            Some(stored && is_byte_ordered_text(column))
         })
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| {
@@ -92,6 +93,12 @@ pub(crate) fn planning_facts(
         })?;
     Ok((table, PlanningFacts { byte_ordered_text }))
 }
+
+/// The table types whose columns' `COLLATION_NAME` is the collation they
+/// were created with. A view's column takes its collation from its query,
+/// which `INFORMATION_SCHEMA` is not known to report, so text comparisons on
+/// views stay local.
+const TABLE_TYPES_WITH_STORED_COLLATIONS: [&str; 2] = ["BASE TABLE", "EVENT TABLE"];
 
 /// Whether a column is `TEXT` that compares and orders its values as their
 /// UTF-8 bytes, as the Analytics comparison does: one without a collation.
@@ -113,8 +120,9 @@ fn is_byte_ordered_text(column: &SnowflakeColumn) -> bool {
 ///   and larger than any other value, and -0 as equal to 0; literals state
 ///   their type, and a `TIMESTAMP_TZ` literal its UTC offset, and Snowflake
 ///   compares `TIMESTAMP_LTZ` and `TIMESTAMP_TZ` values by their instant;
-/// - text compares as bytes only on columns without a collation; Snowflake
-///   does not pad `CHAR` values, so they compare as they are stored;
+/// - text compares as bytes only on table columns without a collation;
+///   Snowflake does not pad `CHAR` values, so they compare as they are
+///   stored;
 /// - binary values, times, and the types the mapping does not map stay
 ///   local.
 pub(crate) fn runs_remotely(expression: &LogicalExpression, facts: &PlanningFacts) -> bool {
