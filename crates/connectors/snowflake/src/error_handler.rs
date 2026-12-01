@@ -63,29 +63,57 @@ impl ErrorHandler for SnowflakeErrorHandler {
         )
     }
 
-    /// Removes a syntax error's text, which quotes the statement and so the
-    /// filter's literals; the error number and the query ID stay.
+    /// Removes the query string of every quoted URL, since a failed result
+    /// download names its presigned cloud storage URL, whose query string
+    /// is a credential for the result; and removes a syntax error's text,
+    /// which quotes the statement and so the filter's literals. The error
+    /// number and the query ID stay.
     fn redact(diagnostic: AdbcDiagnostic) -> AdbcDiagnostic {
-        let message = diagnostic.message();
-        let Some(start) = message.find("syntax error") else {
+        let mut message = without_url_queries(diagnostic.message());
+        if let Some(start) = message.find("syntax error") {
+            let query_id = message
+                .rfind(" (query ID: ")
+                .filter(|&at| at > start)
+                .map_or("", |at| &message[at..]);
+            message = format!(
+                "{}syntax error: the statement's text was removed{query_id}",
+                &message[..start]
+            );
+        }
+        if message == diagnostic.message() {
             return diagnostic;
-        };
-        let query_id = message
-            .rfind(" (query ID: ")
-            .filter(|&at| at > start)
-            .map_or("", |at| &message[at..]);
-        let redacted = format!(
-            "{}syntax error: the statement's text was removed{query_id}",
-            &message[..start]
-        );
+        }
         AdbcDiagnostic::new(
             diagnostic.status(),
-            redacted,
+            message,
             *diagnostic.sqlstate_bytes(),
             diagnostic.vendor_code(),
             diagnostic.details().clone(),
         )
     }
+}
+
+/// `message` with the query string of every URL Go quotes, `"http...?..."`,
+/// replaced by `?<removed>`.
+fn without_url_queries(message: &str) -> String {
+    let mut redacted = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(start) = rest.find("\"http") {
+        let (before, url) = rest.split_at(start + 1);
+        redacted.push_str(before);
+        let end = url.find('"').unwrap_or(url.len());
+        let (url, after) = url.split_at(end);
+        match url.split_once('?') {
+            Some((base, _)) => {
+                redacted.push_str(base);
+                redacted.push_str("?<removed>");
+            }
+            None => redacted.push_str(url),
+        }
+        rest = after;
+    }
+    redacted.push_str(rest);
+    redacted
 }
 
 /// Classifies a Snowflake error by its number and SQLSTATE, and by their
@@ -517,6 +545,31 @@ mod tests {
         );
         assert_eq!(error.kind(), ErrorKind::Internal);
         assert_eq!(error.data_source_code(), Some("42000"));
+    }
+
+    #[test]
+    fn presigned_urls_lose_their_query_strings() {
+        let message = "Get \"https://sfc-ds2.s3.amazonaws.com/results/chunk_0?\
+                       X-Amz-Credential=AKIA%2Fsecret&X-Amz-Signature=deadbeef\": read tcp \
+                       10.0.0.1:5000->10.0.0.2:443: read: connection reset by peer";
+        let error = SnowflakeConnector::classify(diagnostic(
+            Status::Internal,
+            NO_SQLSTATE,
+            NO_SNOWFLAKE_NUMBER,
+            message,
+        ));
+        assert_eq!(error.kind(), ErrorKind::Connection);
+        assert_eq!(
+            error.data_source_message(),
+            Some(
+                "Get \"https://sfc-ds2.s3.amazonaws.com/results/chunk_0?<removed>\": read tcp \
+                 10.0.0.1:5000->10.0.0.2:443: read: connection reset by peer"
+            )
+        );
+        assert_eq!(
+            without_url_queries("a \"http://h/p\" b \"https://h/q?x=1\" \"http://h?y"),
+            "a \"http://h/p\" b \"https://h/q?<removed>\" \"http://h?<removed>"
+        );
     }
 
     #[test]
