@@ -158,11 +158,20 @@ impl ExecutionCancel for QueryCancel {
     }
 }
 
+/// How the driver words the `invalid state` of a cancel that finds no query
+/// running. A driver that has panicked answers every call with `invalid
+/// state` too, under another message.
+const NO_ACTIVE_QUERY: &str = "no active query";
+
 /// The outcome of a cancel the driver answered with `result`: `invalid
-/// state` means that no query was running at Snowflake.
+/// state` saying so means that no query was running at Snowflake.
 fn cancel_outcome(result: Result<(), AdbcError>) -> Result<(), ConnectorError> {
     match result {
-        Err(error) if error.status == Status::InvalidState => Ok(()),
+        Err(error)
+            if error.status == Status::InvalidState && error.message.contains(NO_ACTIVE_QUERY) =>
+        {
+            Ok(())
+        }
         result => result.map_err(|error| SnowflakeConnector::classify(error.into())),
     }
 }
@@ -256,6 +265,11 @@ mod tests {
             AdbcError::with_message_and_status("query state is poisoned", Status::Internal);
         let error = cancel_outcome(Err(failed)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Internal);
+        let poisoned = AdbcError::with_message_and_status(
+            "AdbcStatementCancel: Go panicked, driver is in unknown state",
+            Status::InvalidState,
+        );
+        assert!(cancel_outcome(Err(poisoned)).is_err());
     }
 
     #[test]
