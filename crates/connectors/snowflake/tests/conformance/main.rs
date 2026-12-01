@@ -1,0 +1,290 @@
+//! The connector conformance suite against a Snowflake account.
+//!
+//! No container or emulator runs Snowflake, so the suite needs an account
+//! with a warehouse, named by the environment ([`account`]): without it the
+//! test is skipped, saying which variables are missing. The fixture creates
+//! two schemas with a unique suffix in the pre-made database
+//! `SNOWFLAKE_TEST_DATABASE`, loads its tables there, and drops both schemas
+//! when the test ends, whether it passes or not.
+//!
+//! The driver is a Go library, whose runtime reads the process environment
+//! once, when it is loaded. The test therefore runs the suite in a child
+//! process whose `HTTPS_PROXY` names the fixture's proxy ([`proxy`]),
+//! through which the connector reaches Snowflake and the fixture breaks its
+//! connections, and which sets `SNOWFLAKE_DISABLE_PLATFORM_DETECTION` so that
+//! gosnowflake does not probe the cloud providers' metadata endpoints.
+
+mod account;
+mod metadata;
+mod proxy;
+mod reads;
+
+use std::{
+    net::{Ipv4Addr, TcpListener},
+    path::PathBuf,
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use connector_sdk::{
+    LibrarySettings, SecretString, TableReference,
+    conformance::{
+        self, DriftCase, ErrorCase, Fixture, Interruption, MetadataCase, ReadCase,
+        plan::{ReadPlan, decimal},
+    },
+};
+use connector_snowflake::{CONNECTOR, SnowflakeConnector};
+use substrait::proto::Plan;
+
+use account::{Account, Credential};
+use proxy::Proxy;
+
+/// The name of this test, which the child process runs alone.
+const TEST: &str = "the_snowflake_connector_meets_the_contract";
+
+/// Set in the child process to the port its proxy listens on.
+const PROXY_PORT: &str = "SNOWFLAKE_CONFORMANCE_PROXY_PORT";
+
+#[test]
+fn the_snowflake_connector_meets_the_contract() {
+    let account = match Account::from_env() {
+        Ok(account) => account,
+        Err(missing) => {
+            eprintln!(
+                "skipped: the conformance suite needs a Snowflake account; set {}",
+                missing.join("; ")
+            );
+            return;
+        }
+    };
+    let Some(port) = std::env::var(PROXY_PORT)
+        .ok()
+        .and_then(|port| port.parse().ok())
+    else {
+        run_in_child();
+        return;
+    };
+    let proxy = Proxy::start(account.runtime(), port);
+    let fixture = SnowflakeFixture::new(account, proxy);
+    conformance::run(&fixture);
+}
+
+/// Runs this test again in a child process whose driver reaches Snowflake
+/// through a proxy on a free local port.
+fn run_in_child() {
+    let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .and_then(|listener| listener.local_addr())
+        .expect("a local port is free")
+        .port();
+    let proxy = format!("http://127.0.0.1:{port}");
+    let status = Command::new(std::env::current_exe().expect("the test binary is known"))
+        .args(["--exact", TEST, "--nocapture"])
+        .env(PROXY_PORT, port.to_string())
+        .env("HTTPS_PROXY", &proxy)
+        .env("https_proxy", &proxy)
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .env("SNOWFLAKE_DISABLE_PLATFORM_DETECTION", "true")
+        .status()
+        .expect("the test binary runs");
+    assert!(status.success(), "the conformance suite failed");
+}
+
+/// The fixture: the account, the proxy the connector reaches it through,
+/// and the names of the schemas it creates.
+pub struct SnowflakeFixture {
+    account: Account,
+    proxy: Proxy,
+    /// The schema most objects are in, unique to this run.
+    schema: String,
+    /// A second schema, for reads across namespaces.
+    other_schema: String,
+}
+
+impl SnowflakeFixture {
+    fn new(account: Account, proxy: Proxy) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let schema = format!("CONFORMANCE_{:X}_{}", nanos, std::process::id());
+        let other_schema = format!("{schema}_OTHER");
+        Self {
+            account,
+            proxy,
+            schema,
+            other_schema,
+        }
+    }
+
+    /// A table in `schema` of the fixture's database.
+    pub fn reference(&self, schema: &str, name: &str) -> TableReference {
+        TableReference::new(vec![
+            self.account.database.clone(),
+            schema.to_owned(),
+            name.to_owned(),
+        ])
+        .unwrap()
+    }
+
+    /// The names of a table in the fixture's schema, for a read plan.
+    pub fn table(&self, name: &str) -> [String; 3] {
+        [
+            self.account.database.clone(),
+            self.schema.clone(),
+            name.to_owned(),
+        ]
+    }
+
+    /// The SQL name of `schema` in the fixture's database.
+    fn qualified(&self, schema: &str) -> String {
+        format!(
+            "\"{}\".\"{schema}\"",
+            self.account.database.replace('"', "\"\"")
+        )
+    }
+
+    /// Runs `sql` with `${schema}` and `${other}` naming the fixture's
+    /// schemas.
+    pub fn sql(&self, sql: &str) {
+        self.account.sql(
+            &sql.replace("${schema}", &self.qualified(&self.schema))
+                .replace("${other}", &self.qualified(&self.other_schema)),
+        );
+    }
+
+    /// The connector's options with the fixture's credential.
+    pub fn credential_options(&self) -> Vec<(String, SecretString)> {
+        self.account
+            .options_with(&self.account.credential, &self.account.warehouse)
+    }
+
+    /// The connector's options with a password Snowflake rejects, whatever
+    /// the fixture's own credential is.
+    pub fn rejected_options(&self) -> Vec<(String, SecretString)> {
+        self.account.options_with(
+            &Credential::Password("conformance-rejected-secret".to_owned()),
+            &self.account.warehouse,
+        )
+    }
+
+    /// The connector's options with the fixture's credential and a warehouse
+    /// that does not exist.
+    pub fn missing_warehouse_options(&self) -> Vec<(String, SecretString)> {
+        self.account.options_with(
+            &self.account.credential,
+            &format!("{}_NO_SUCH_WAREHOUSE", self.schema),
+        )
+    }
+
+    fn drop_schemas(&self) {
+        for schema in [&self.schema, &self.other_schema] {
+            let _ = self.account.try_sql(&format!(
+                "DROP SCHEMA IF EXISTS {} CASCADE",
+                self.qualified(schema)
+            ));
+        }
+    }
+}
+
+/// Drops the fixture's schemas, also when the suite fails.
+impl Drop for SnowflakeFixture {
+    fn drop(&mut self) {
+        self.drop_schemas();
+    }
+}
+
+impl Fixture for SnowflakeFixture {
+    type Connector = SnowflakeConnector;
+    type MetadataBlock = ();
+
+    fn connector_name(&self) -> &str {
+        CONNECTOR
+    }
+
+    fn library_settings(&self) -> LibrarySettings {
+        let directory = std::env::var_os("ADBC_DRIVER_DIRECTORY")
+            .expect("ADBC_DRIVER_DIRECTORY locates the ADBC drivers; run inside `nix develop`");
+        LibrarySettings {
+            adbc_driver_directory: Some(PathBuf::from(directory)),
+            odbc_driver_directory: None,
+        }
+    }
+
+    fn options(&self) -> Vec<(String, SecretString)> {
+        self.credential_options()
+    }
+
+    /// Replaces the schemas and loads `setup.sql`, one statement at a time,
+    /// since the driver runs one statement per request.
+    fn prepare(&self) {
+        self.drop_schemas();
+        for statement in include_str!("setup.sql").split(";\n") {
+            let statement: String = statement
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("--"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !statement.trim().is_empty() {
+                self.sql(&statement);
+            }
+        }
+    }
+
+    fn metadata_cases(&self) -> Vec<MetadataCase> {
+        metadata::cases(self)
+    }
+
+    fn read_cases(&self) -> Vec<ReadCase> {
+        reads::read_cases(self)
+    }
+
+    fn drift_cases(&self) -> Vec<DriftCase<'_>> {
+        reads::drift_cases(self)
+    }
+
+    fn error_cases(&self) -> Vec<ErrorCase> {
+        reads::error_cases(self)
+    }
+
+    /// A view that counts the rows `GENERATOR` produces for ten minutes and
+    /// returns nothing before it ends.
+    fn waiting_read(&self) -> Plan {
+        ReadPlan::new(
+            self.table("SLOW").each_ref().map(String::as_str),
+            vec![("N", decimal(18, 0, true))],
+        )
+        .build()
+    }
+
+    /// A view of fifty million generated rows. Snowflake returns no row
+    /// before a query ends, so the first batch arrives once the warehouse
+    /// has produced them all, and the rest remain to be downloaded.
+    fn long_read(&self) -> Plan {
+        ReadPlan::new(
+            self.table("ENDLESS").each_ref().map(String::as_str),
+            vec![("N", decimal(19, 0, true))],
+        )
+        .build()
+    }
+
+    /// `INFORMATION_SCHEMA` takes no locks that a reader could wait for, so
+    /// nothing makes the connector's metadata reads wait.
+    fn block_metadata(&self) -> Option<(TableReference, ())> {
+        None
+    }
+
+    /// No query of the user that names the fixture's schema is queued,
+    /// running, or waiting for the warehouse, by the query history.
+    fn source_is_idle(&self) -> bool {
+        self.account.running_queries(&self.schema) == 0
+    }
+
+    fn known_interruption_deviations(&self) -> Vec<(Interruption, &'static str)> {
+        Vec::new()
+    }
+
+    fn break_connections(&self) {
+        self.proxy.break_connections();
+    }
+}

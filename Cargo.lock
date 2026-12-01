@@ -678,6 +678,7 @@ name = "connector-snowflake"
 version = "0.1.0"
 dependencies = [
  "adbc_core",
+ "adbc_driver_manager",
  "analytics-types",
  "arrow-array",
  "connector-adbc",
@@ -685,6 +686,8 @@ dependencies = [
  "connector-sql",
  "schemars 1.2.3",
  "serde",
+ "substrait",
+ "tokio",
 ]
 
 [[package]]

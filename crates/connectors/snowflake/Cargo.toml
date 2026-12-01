@@ -17,5 +17,11 @@ connector-sql.workspace = true
 schemars.workspace = true
 serde = { workspace = true, features = ["derive"] }
 
+[dev-dependencies]
+adbc_driver_manager.workspace = true
+connector-sdk = { workspace = true, features = ["conformance"] }
+substrait.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "time"] }
+
 [lib]
 path = "src/lib.rs"
