@@ -143,6 +143,39 @@
               EOF
             '';
           };
+          # The ADBC Driver Foundry Snowflake driver that the Snowflake
+          # connector's tests load, from the release archive the distribution
+          # package ships (packaging/dependencies.json). It ships one
+          # self-contained shared library; no build is published for
+          # x86_64-darwin.
+          adbcDriverSnowflakePin =
+            (builtins.fromJSON (builtins.readFile ./packaging/dependencies.json))
+            .dependencies.adbc_driver_snowflake;
+          adbcDriverSnowflakeArchive = adbcDriverSnowflakePin.archives.${duckdbPlatform} or null;
+          adbcDriverSnowflake = pkgs.stdenv.mkDerivation {
+            pname = "adbc-driver-snowflake";
+            version = adbcDriverSnowflakePin.version;
+            src = pkgs.fetchurl { inherit (adbcDriverSnowflakeArchive) url hash; };
+            sourceRoot = ".";
+            dontBuild = true;
+            dontFixup = true;
+            # Install the library with an ADBC driver manifest, through which
+            # connectors load the driver and learn its version. The manifest
+            # names the library relative to itself, as in the distribution
+            # package.
+            installPhase = ''
+              install -Dm755 ${adbcDriverSnowflakeArchive.library} \
+                $out/lib/${adbcDriverSnowflakeArchive.library}
+              cat > $out/lib/adbc_driver_snowflake.toml <<EOF
+              manifest_version = 1
+              name = "${adbcDriverSnowflakePin.name}"
+              version = "${adbcDriverSnowflakePin.version}"
+
+              [Driver]
+              shared = "${adbcDriverSnowflakeArchive.library}"
+              EOF
+            '';
+          };
           # Directory of the ADBC drivers that connector tests load.
           adbcDriverDirectory = "${
             pkgs.symlinkJoin {
@@ -150,7 +183,8 @@
               paths = [
                 adbcDriverPostgresql
               ]
-              ++ pkgs.lib.optionals (adbcDriverMysqlTarballs ? ${system}) [ adbcDriverMysql ];
+              ++ pkgs.lib.optionals (adbcDriverMysqlTarballs ? ${system}) [ adbcDriverMysql ]
+              ++ pkgs.lib.optionals (adbcDriverSnowflakeArchive != null) [ adbcDriverSnowflake ];
             }
           }/lib";
           # The ODBC driver manager that connector-odbc links.
@@ -326,6 +360,9 @@
           }
           // pkgs.lib.optionalAttrs (adbcDriverMysqlTarballs ? ${system}) {
             adbc-driver-mysql = adbcDriverMysql;
+          }
+          // pkgs.lib.optionalAttrs (adbcDriverSnowflakeArchive != null) {
+            adbc-driver-snowflake = adbcDriverSnowflake;
           };
 
           _module.args.pkgs = import nixpkgs {
