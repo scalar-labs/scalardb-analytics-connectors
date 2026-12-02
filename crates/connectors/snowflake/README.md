@@ -269,11 +269,16 @@ such as `NUMBER(38,0)`, `TEXT(16777216) COLLATE 'en-ci'`, or
 `NUMBER(p,0)` stays a decimal, so integer columns are `Decimal(38, 0)`. Every precision of `TIMESTAMP_*` maps, including the
 default, 9: a value whose digits below a microsecond are not zero cannot be
 carried exactly and is a `data` error, as is, at precision 7 to 9, a value
-outside the years 1677 to 2262 ([Coverage](#coverage)). `TIME(p)` at a
-precision other than 0, 3, 6, or 9 is mapped but not covered.
+outside the years 1677 to 2262 ([Coverage](#coverage)). This is decided:
+Analytics times and timestamps hold microseconds, and truncating the digits
+below a microsecond would lose data without a trace, while leaving
+precisions 7 to 9 unsupported would leave most Snowflake timestamp columns
+unreadable. `TIME(p)` at a precision other than 0, 3, 6, or 9 is mapped but
+not covered.
 
-Not mapped: the semi-structured `VARIANT`, `OBJECT`, and `ARRAY`, which the
-driver returns as pretty-printed JSON text that is not canonical; structured
+Not mapped, as decided for this version: the semi-structured `VARIANT`,
+`OBJECT`, and `ARRAY`, which the driver returns as pretty-printed JSON text
+that is not canonical; structured
 `ARRAY(T)`, `OBJECT(...)`, and `MAP(K, V)`, which it also returns as JSON
 text; `GEOGRAPHY`, `GEOMETRY`, `VECTOR`, `FILE`, `DECFLOAT`, `UUID`, and the
 other types without an Analytics type.
