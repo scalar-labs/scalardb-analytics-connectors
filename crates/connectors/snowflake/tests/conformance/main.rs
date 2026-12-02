@@ -1,11 +1,13 @@
 //! The connector conformance suite against a Snowflake account.
 //!
 //! No container or emulator runs Snowflake, so the suite needs an account
-//! with a warehouse, named by the environment ([`account`]): without it the
-//! test is skipped, saying which variables are missing. The fixture creates
-//! two schemas with a unique suffix in the pre-made database
-//! `SNOWFLAKE_TEST_DATABASE`, loads its tables there, and drops both schemas
-//! when the test ends, whether it passes or not.
+//! named by the environment ([`account`]): without it the test is skipped,
+//! saying which variables are missing. The fixture creates two schemas with
+//! a unique suffix and loads its tables there. They are in the pre-made
+//! database `SNOWFLAKE_TEST_DATABASE` if it is set, and the fixture drops
+//! both schemas when the test ends; otherwise they are in a database with a
+//! unique name that the fixture creates and drops. Either way, it drops them
+//! whether the test passes or not.
 //!
 //! The driver is a Go library, whose runtime reads the process environment
 //! once, when it is loaded. The test therefore runs the suite in a child
@@ -23,7 +25,6 @@ use std::{
     net::{Ipv4Addr, TcpListener},
     path::PathBuf,
     process::Command,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use connector_sdk::{
@@ -103,11 +104,7 @@ pub struct SnowflakeFixture {
 
 impl SnowflakeFixture {
     fn new(account: Account, proxy: Proxy) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let schema = format!("CONFORMANCE_{:X}_{}", nanos, std::process::id());
+        let schema = format!("CONFORMANCE_{}", account::unique_suffix());
         let other_schema = format!("{schema}_OTHER");
         Self {
             account,
@@ -156,7 +153,7 @@ impl SnowflakeFixture {
     /// The connector's options with the fixture's credential.
     pub fn credential_options(&self) -> Vec<(String, SecretString)> {
         self.account
-            .options_with(&self.account.credential, &self.account.warehouse)
+            .options_with(&self.account.credential, self.account.warehouse.as_deref())
     }
 
     /// The connector's options with a password Snowflake rejects, whatever
@@ -164,7 +161,7 @@ impl SnowflakeFixture {
     pub fn rejected_options(&self) -> Vec<(String, SecretString)> {
         self.account.options_with(
             &Credential::Password("conformance-rejected-secret".to_owned()),
-            &self.account.warehouse,
+            self.account.warehouse.as_deref(),
         )
     }
 
@@ -173,11 +170,20 @@ impl SnowflakeFixture {
     pub fn missing_warehouse_options(&self) -> Vec<(String, SecretString)> {
         self.account.options_with(
             &self.account.credential,
-            &format!("{}_NO_SUCH_WAREHOUSE", self.schema),
+            Some(&format!("{}_NO_SUCH_WAREHOUSE", self.schema)),
         )
     }
 
-    fn drop_schemas(&self) {
+    /// Drops the fixture's objects: its database if it created it, or else
+    /// its schemas.
+    fn drop_objects(&self) {
+        if self.account.creates_database {
+            let _ = self.account.try_sql(&format!(
+                "DROP DATABASE IF EXISTS \"{}\" CASCADE",
+                self.account.database.replace('"', "\"\"")
+            ));
+            return;
+        }
         for schema in [&self.schema, &self.other_schema] {
             let _ = self.account.try_sql(&format!(
                 "DROP SCHEMA IF EXISTS {} CASCADE",
@@ -187,10 +193,10 @@ impl SnowflakeFixture {
     }
 }
 
-/// Drops the fixture's schemas, also when the suite fails.
+/// Drops the fixture's objects, also when the suite fails.
 impl Drop for SnowflakeFixture {
     fn drop(&mut self) {
-        self.drop_schemas();
+        self.drop_objects();
     }
 }
 
@@ -215,10 +221,18 @@ impl Fixture for SnowflakeFixture {
         self.credential_options()
     }
 
-    /// Replaces the schemas and loads `setup.sql`, one statement at a time,
-    /// since the driver runs one statement per request.
+    /// Creates the database or replaces the schemas, and loads `setup.sql`,
+    /// one statement at a time, since the driver runs one statement per
+    /// request.
     fn prepare(&self) {
-        self.drop_schemas();
+        if self.account.creates_database {
+            self.account.sql(&format!(
+                "CREATE DATABASE \"{}\"",
+                self.account.database.replace('"', "\"\"")
+            ));
+        } else {
+            self.drop_objects();
+        }
         for statement in include_str!("setup.sql").split(";\n") {
             let statement: String = statement
                 .lines()

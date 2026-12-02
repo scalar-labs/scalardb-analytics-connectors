@@ -462,15 +462,21 @@ missing:
 | `SNOWFLAKE_TEST_ACCOUNT` | The account identifier |
 | `SNOWFLAKE_TEST_USER` | The login name |
 | `SNOWFLAKE_TEST_PASSWORD`, `SNOWFLAKE_TEST_TOKEN`, or `SNOWFLAKE_TEST_PRIVATE_KEY` | Exactly one credential; the key unencrypted PKCS#8 RSA in PEM |
-| `SNOWFLAKE_TEST_WAREHOUSE` | The warehouse the suite runs on |
+| `SNOWFLAKE_TEST_WAREHOUSE` | Optional; the warehouse the suite runs on, if not the user's default |
 | `SNOWFLAKE_TEST_ROLE` | Optional; the role, if not the user's default |
-| `SNOWFLAKE_TEST_DATABASE` | A database the fixture creates its schemas in |
+| `SNOWFLAKE_TEST_DATABASE` | Optional; a pre-made database the fixture creates its schemas in |
 
-The role needs `USAGE` on the warehouse and the database and `CREATE
-SCHEMA` on the database. The fixture creates two schemas with a unique
-suffix, loads its tables through the same driver, and drops both schemas
-when the test ends, also when it fails. A run resumes the warehouse and runs
-queries that take minutes until the suite cancels them, so it costs credits.
+Without `SNOWFLAKE_TEST_WAREHOUSE`, the user needs a default warehouse;
+otherwise every query fails with no active warehouse (606). The role needs
+`USAGE` on the warehouse. The fixture creates two schemas with a unique
+suffix and loads its tables through the same driver. With
+`SNOWFLAKE_TEST_DATABASE`, it creates them in that database, on which the
+role needs `USAGE` and `CREATE SCHEMA`, and drops both schemas when the
+test ends. Without it, it creates a database named `CONFORMANCE_` and a
+unique suffix, which needs `CREATE DATABASE` on the account, and drops the
+database when the test ends. Either way it drops them also when the test
+fails. A run resumes the warehouse and runs queries that take minutes until
+the suite cancels them, so it costs credits.
 
 The fixture observes whether a query still runs through
 `INFORMATION_SCHEMA.QUERY_HISTORY_BY_USER`, filtered by the run's schema

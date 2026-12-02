@@ -5,12 +5,14 @@
 //! driver the connector loads, on a connection of its own, and observes the
 //! queries running for its user through `INFORMATION_SCHEMA`'s query history,
 //! which is current, unlike `ACCOUNT_USAGE`. It uses the connector's
-//! credentials, so the user's role needs `USAGE` on the warehouse and the
-//! pre-made database, and `CREATE SCHEMA` on the database.
+//! credentials, so the user's role needs `USAGE` on the warehouse, and
+//! either `CREATE DATABASE` on the account or `USAGE` and `CREATE SCHEMA` on
+//! a pre-made database.
 
 use std::{
     path::PathBuf,
     sync::{Mutex, PoisonError},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use adbc_core::{
@@ -24,14 +26,10 @@ use tokio::runtime::Runtime;
 
 /// The variables that name the account; a credential is one of
 /// `SNOWFLAKE_TEST_PASSWORD`, `SNOWFLAKE_TEST_TOKEN`, or
-/// `SNOWFLAKE_TEST_PRIVATE_KEY` (an unencrypted PKCS#8 RSA key in PEM), and
-/// `SNOWFLAKE_TEST_ROLE` is optional.
-const TARGET_VARIABLES: [&str; 4] = [
-    "SNOWFLAKE_TEST_ACCOUNT",
-    "SNOWFLAKE_TEST_USER",
-    "SNOWFLAKE_TEST_WAREHOUSE",
-    "SNOWFLAKE_TEST_DATABASE",
-];
+/// `SNOWFLAKE_TEST_PRIVATE_KEY` (an unencrypted PKCS#8 RSA key in PEM).
+/// `SNOWFLAKE_TEST_WAREHOUSE` and `SNOWFLAKE_TEST_ROLE` are optional, the
+/// user's defaults otherwise, and so is `SNOWFLAKE_TEST_DATABASE`.
+const TARGET_VARIABLES: [&str; 2] = ["SNOWFLAKE_TEST_ACCOUNT", "SNOWFLAKE_TEST_USER"];
 
 /// How the fixture authenticates, the same way as the connector.
 pub enum Credential {
@@ -40,13 +38,18 @@ pub enum Credential {
     PrivateKey(String),
 }
 
-/// The account, its warehouse, and the pre-made database the fixture
-/// creates its schemas in.
+/// The account, its warehouse, and the database the fixture creates its
+/// schemas in.
 pub struct Account {
     pub account: String,
     pub user: String,
-    pub warehouse: String,
+    /// The warehouse the sessions use; the user's default when `None`.
+    pub warehouse: Option<String>,
+    /// `SNOWFLAKE_TEST_DATABASE`, or a database with a unique name that the
+    /// fixture creates and drops.
     pub database: String,
+    /// Whether the fixture creates `database` rather than finding it.
+    pub creates_database: bool,
     pub role: Option<String>,
     pub credential: Credential,
     runtime: Runtime,
@@ -88,11 +91,13 @@ impl Account {
             .enable_time()
             .build()
             .expect("the fixture's runtime starts");
+        let given_database = variable("SNOWFLAKE_TEST_DATABASE");
         Ok(Self {
             account: variable(TARGET_VARIABLES[0]).unwrap(),
             user: variable(TARGET_VARIABLES[1]).unwrap(),
-            warehouse: variable(TARGET_VARIABLES[2]).unwrap(),
-            database: variable(TARGET_VARIABLES[3]).unwrap(),
+            warehouse: variable("SNOWFLAKE_TEST_WAREHOUSE"),
+            creates_database: given_database.is_none(),
+            database: given_database.unwrap_or_else(|| format!("CONFORMANCE_{}", unique_suffix())),
             role: variable("SNOWFLAKE_TEST_ROLE"),
             credential,
             runtime,
@@ -109,14 +114,14 @@ impl Account {
     pub fn options_with(
         &self,
         credential: &Credential,
-        warehouse: &str,
+        warehouse: Option<&str>,
     ) -> Vec<(String, SecretString)> {
         let mut options = vec![
             ("account", self.account.clone()),
             ("user", self.user.clone()),
-            ("warehouse", warehouse.to_owned()),
             ("database", self.database.clone()),
         ];
+        options.extend(warehouse.map(|warehouse| ("warehouse", warehouse.to_owned())));
         options.extend(self.role.clone().map(|role| ("role", role)));
         match credential {
             Credential::Password(password) => options.push(("password", password.clone())),
@@ -163,9 +168,13 @@ impl Account {
                 OptionDatabase::Username,
                 OptionValue::String(self.user.clone()),
             ),
-            option("adbc.snowflake.sql.warehouse", &self.warehouse),
             option("adbc.snowflake.sql.client_option.disable_telemetry", "true"),
         ];
+        options.extend(
+            self.warehouse
+                .as_deref()
+                .map(|warehouse| option("adbc.snowflake.sql.warehouse", warehouse)),
+        );
         options.extend(
             self.role
                 .as_deref()
@@ -258,4 +267,13 @@ impl Account {
             .and_then(|count| usize::try_from(count).ok())
             .unwrap_or_default()
     }
+}
+
+/// A suffix unique to this run: the time in nanoseconds and the process.
+pub fn unique_suffix() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    format!("{:X}_{}", nanos, std::process::id())
 }
