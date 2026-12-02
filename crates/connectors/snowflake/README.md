@@ -424,6 +424,10 @@ Reading a table is one `SELECT`, which reads the table as of the statement's
 start; external tables have no such guarantee. The semi-structured types,
 which many Snowflake schemas use, are not mapped.
 
+The account the scheduled suite runs against is on a free tier, so the suite
+runs there weekly and by hand only ([Tests](#tests)): a pull request is not
+checked against an account, and heavier use could exhaust the quota.
+
 ## Compatibility
 
 Only combinations that passed this crate's tests are listed.
@@ -477,6 +481,18 @@ unique suffix, which needs `CREATE DATABASE` on the account, and drops the
 database when the test ends. Either way it drops them also when the test
 fails. A run resumes the warehouse and runs queries that take minutes until
 the suite cancels them, so it costs credits.
+
+The workflow `.github/workflows/snowflake-account.yml` runs the suite
+against the Snowflake account that the ScalarDB Analytics enterprise
+repository's CI uses, every Monday at 06:00 UTC and when started by hand,
+never for a pull request or push. It logs in with a password from the repository secrets
+`SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_ACCOUNT`,
+`SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_USERNAME`, and
+`SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_PASSWORD`, the same names as in that
+repository, with the user's default warehouse and role and a database of its
+own; when a secret is missing, it skips the run with a notice and succeeds.
+The account is on a free tier, whose quota frequent runs would exceed, so
+the suite runs no more often than that.
 
 The fixture observes whether a query still runs through
 `INFORMATION_SCHEMA.QUERY_HISTORY_BY_USER`, filtered by the run's schema
