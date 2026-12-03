@@ -205,7 +205,7 @@ followed by `NOT NULL` and `COMMENT`, which are dropped.
 | `float`, `double` | `Float`, `Double` | The same: NaN equals NaN and is larger than any other value, and -0 equals 0 | Comparisons with the same type |
 | `decimal(p,s)` | `Decimal(p, s)` | The same | Comparisons with a `Decimal` |
 | `string`, `varchar(n)` | `Text` | The same under `UTF8_BINARY`, the default collation; other collations fold case or accents or ignore trailing spaces | Comparisons with `Text` under `UTF8_BINARY` |
-| `char(n)` | `Text` | Values are padded with spaces to `n` | None |
+| `char(n)` | `Text` | Values are read as written, without padding to `n`; whether comparisons pad them is not verified | None |
 | `binary` | `Blob` | The same | None |
 | `date` | `Date` | The same | Comparisons with a `Date` from 0001-01-01 to 9999-12-31 |
 | `timestamp` | `TimestampTz` | The same | Comparisons with a `TimestampTz` in years 1 to 9999 |

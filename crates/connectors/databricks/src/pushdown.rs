@@ -110,7 +110,8 @@ pub(crate) fn planning_facts(
 ///   literals state their type, and a `timestamp` literal its UTC offset;
 /// - text compares as bytes only on `string` and `varchar` columns under
 ///   `UTF8_BINARY`; other collations fold case or accents or ignore trailing
-///   spaces, and `char` values are padded with spaces;
+///   spaces, and whether Databricks compares `char(n)` values padded with
+///   spaces to `n`, as Spark does, is not verified;
 /// - binary values and the types the mapping does not map stay local.
 pub(crate) fn runs_remotely(expression: &LogicalExpression, facts: &PlanningFacts) -> bool {
     match &expression.kind {

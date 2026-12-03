@@ -89,7 +89,7 @@ fn filter_cases(fixture: &DatabricksFixture) -> Vec<ReadCase> {
             local(),
         ),
         case(
-            "char columns pad with spaces",
+            "a char column's comparison stays local",
             call("equal", vec![column(3), string("a")]),
             local(),
         ),
@@ -428,8 +428,8 @@ fn value_type_rows() -> Vec<ArrayRef> {
         ),
         text([Some("héllo"), None, Some("日本語")]),
         text([Some("ten chars."), None, Some("")]),
-        // A `char(n)` value is padded with spaces to n characters.
-        text([Some("ab   "), None, Some("abcde")]),
+        // The warehouse returns a `char(n)` value as written, unpadded.
+        text([Some("ab"), None, Some("abcde")]),
         Arc::new(BinaryArray::from(vec![
             Some([0x00, 0xff, 0x00].as_slice()),
             None,
@@ -543,7 +543,7 @@ fn filtering_rows() -> Vec<ArrayRef> {
         Arc::new(Int32Array::from(vec![1, 2, 3])),
         text(["a", "b", "a "]),
         text(["A", "b", "a"]),
-        text(["a  ", "b  ", "a  "]),
+        text(["a", "b", "a"]),
         Arc::new(Float64Array::from(vec![0.5, 2.5, 1.5])),
         Arc::new(Date32Array::from(vec![Some(18_262), None, Some(18_628)])),
         Arc::new(
