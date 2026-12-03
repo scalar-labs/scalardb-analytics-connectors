@@ -6,6 +6,9 @@
     "postgresql": {
       "dependencies": ["adbc_driver_postgresql"]
     },
+    "snowflake": {
+      "dependencies": ["adbc_driver_snowflake"]
+    },
     "sqlserver-odbc": {
       "platforms": ["linux_amd64", "linux_arm64"],
       "dependencies": ["unixodbc", "kerberos", "msodbcsql18"]
@@ -68,6 +71,29 @@
         "linux_amd64": {
           "url": "https://files.pythonhosted.org/packages/37/6b/dd22c016305e84b8b9959784e77bbd20c454bd82463dc8de5a839abde206/adbc_driver_postgresql-1.13.0-py3-none-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl",
           "hash": "sha256-qGgZunx5sdBnxKU0Q1i000a6tY6IjXh57Ssl2XzFm6E="
+        }
+      }
+    },
+    "adbc_driver_snowflake": {
+      "kind": "adbc-driver-archive",
+      "name": "ADBC Driver Foundry Driver for Snowflake",
+      "version": "1.16.0",
+      "licenses": ["LICENSE", "NOTICE"],
+      "archives": {
+        "osx_arm64": {
+          "url": "https://dbc-cdn.columnar.tech/snowflake/v1.16.0/snowflake_macos_arm64_v1.16.0.tar.gz",
+          "hash": "sha256-73dSXDQ0daC7gEvF1ttZ+x2i33wxcomBPX64YXB8cbg=",
+          "library": "libadbc_driver_snowflake.dylib"
+        },
+        "linux_arm64": {
+          "url": "https://dbc-cdn.columnar.tech/snowflake/v1.16.0/snowflake_linux_arm64_v1.16.0.tar.gz",
+          "hash": "sha256-Nhl5AFBF+WHhVyQMWHjNX9fiB8AC8JK2TX/aqUWWJ7c=",
+          "library": "libadbc_driver_snowflake.so"
+        },
+        "linux_amd64": {
+          "url": "https://dbc-cdn.columnar.tech/snowflake/v1.16.0/snowflake_linux_amd64_v1.16.0.tar.gz",
+          "hash": "sha256-fRdSesUXVlxL+VRwRPSbGqUgqdzKOF9KpaCoI1P2Tls=",
+          "library": "libadbc_driver_snowflake.so"
         }
       }
     },

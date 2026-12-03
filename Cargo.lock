@@ -551,6 +551,7 @@ dependencies = [
  "connector-postgresql",
  "connector-salesforce",
  "connector-sdk",
+ "connector-snowflake",
  "connector-sqlserver-odbc",
  "jsonschema",
  "prost",
@@ -670,6 +671,24 @@ dependencies = [
  "substrait",
  "thiserror 2.0.21",
  "zeroize",
+]
+
+[[package]]
+name = "connector-snowflake"
+version = "0.1.0"
+dependencies = [
+ "adbc_core",
+ "adbc_driver_manager",
+ "analytics-types",
+ "arrow-array",
+ "base64 0.22.1",
+ "connector-adbc",
+ "connector-sdk",
+ "connector-sql",
+ "schemars 1.2.3",
+ "serde",
+ "substrait",
+ "tokio",
 ]
 
 [[package]]
