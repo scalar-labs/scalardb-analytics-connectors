@@ -325,9 +325,10 @@ fn structure(fields: Vec<Type>, nullable: bool) -> Type {
     }
 }
 
-/// Inserts struct field names into the base schema of a plain read, after
-/// the name of the column whose struct they belong to: Substrait lists a
-/// base schema's names depth-first, and [`ReadPlan`] lists only the columns'.
+/// Inserts struct field names into the base schema and the root names of a
+/// plain read, after the name of the column whose struct they belong to:
+/// Substrait lists both depth-first, and [`ReadPlan`] lists only the
+/// columns'.
 fn with_struct_field_names(mut plan: Plan, column: &str, fields: &[&str]) -> Plan {
     let Some(plan_rel::RelType::Root(root)) = plan.relations[0].rel_type.as_mut() else {
         unreachable!("a read plan has a root")
@@ -339,20 +340,28 @@ fn with_struct_field_names(mut plan: Plan, column: &str, fields: &[&str]) -> Pla
     else {
         unreachable!("the plan reads without a filter or projection")
     };
-    let names = &mut read.base_schema.as_mut().unwrap().names;
-    let position = names.iter().position(|name| name == column).unwrap() + 1;
-    names.splice(
-        position..position,
-        fields.iter().map(|name| (*name).to_owned()),
-    );
+    for names in [
+        &mut read.base_schema.as_mut().unwrap().names,
+        &mut root.names,
+    ] {
+        let position = names.iter().position(|name| name == column).unwrap() + 1;
+        names.splice(
+            position..position,
+            fields.iter().map(|name| (*name).to_owned()),
+        );
+    }
     plan
 }
 
 /// Every mapped column of `value_types` but the collated string, which the
 /// filters cover.
 fn value_types(fixture: &DatabricksFixture) -> Plan {
+    value_types_plan(fixture.table("value_types").each_ref().map(String::as_str))
+}
+
+fn value_types_plan(table: [&str; 3]) -> Plan {
     let plan = ReadPlan::new(
-        fixture.table("value_types").each_ref().map(String::as_str),
+        table,
         vec![
             ("id", i32(false)),
             ("tiny", i8(true)),
@@ -498,8 +507,15 @@ fn value_type_rows() -> Vec<ArrayRef> {
 }
 
 fn filtering(fixture: &DatabricksFixture, filter: Expression) -> Plan {
-    ReadPlan::new(
+    filtering_plan(
         fixture.table("filtering").each_ref().map(String::as_str),
+        filter,
+    )
+}
+
+fn filtering_plan(table: [&str; 3], filter: Expression) -> Plan {
+    ReadPlan::new(
+        table,
         vec![
             ("id", i32(false)),
             ("label", text(true)),
@@ -547,4 +563,38 @@ fn filtering_rows() -> Vec<ArrayRef> {
         Arc::new(BooleanArray::from(vec![true, false, true])),
         text(["a", "c", "a "]),
     ]
+}
+
+/// The offered plans satisfy the SDK's plan contract without a workspace:
+/// the first workspace run failed here, because the root names of
+/// `value_types` lacked the struct's field names.
+#[test]
+fn the_offered_plans_are_valid_substrait() {
+    use connector_sdk::{
+        ConnectorPlanner, LogicalPlan, PlanningError, PushdownRequest, PushdownResult,
+    };
+
+    struct Accepting;
+    impl ConnectorPlanner for Accepting {
+        type Query = ();
+        fn plan(&self, _: &LogicalPlan) -> Result<PushdownResult<()>, PlanningError> {
+            Ok(PushdownResult::Unsupported {
+                reason: String::new(),
+            })
+        }
+    }
+
+    let table = ["main", "fixture", "value_types"];
+    let plans = [
+        ("value_types", value_types_plan(table)),
+        (
+            "filtering",
+            filtering_plan(table, call("gt", vec![column(0), int(1)])),
+        ),
+    ];
+    for (name, offered_plan) in plans {
+        if let Err(error) = (PushdownRequest { offered_plan }).plan(&Accepting) {
+            panic!("{name}: {error}");
+        }
+    }
 }
