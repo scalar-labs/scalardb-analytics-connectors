@@ -2,12 +2,13 @@ name: Snowflake account
 
 # Runs the Snowflake connector's conformance suite against the Snowflake
 # account that the ScalarDB Analytics enterprise repository's CI uses, with
-# the same secret names, so the same values can be stored here. The account is
+# the same names for its settings, so the same values can be stored here. The account is
 # on a free tier, whose quota frequent runs would exceed, so the suite runs
 # weekly and when started by hand, never for a pull request or push. Monday
 # 06:00 UTC keeps it apart from the enterprise repository's run at 00:00 on
-# the same account. Until the secrets are stored, the run is skipped with a
-# notice and succeeds.
+# the same account. The account and user are read from repository variables
+# and the password from a repository secret; until all three are stored, the
+# run is skipped with a notice and succeeds.
 
 on:
   schedule:
@@ -23,8 +24,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  secrets:
-    # A fork has neither the account nor its secrets.
+  credentials:
+    # A fork has neither the account nor its credentials.
     if: github.repository == 'scalar-labs/scalardb-analytics-connectors'
     runs-on: ubuntu-latest
     outputs:
@@ -32,20 +33,20 @@ jobs:
     steps:
       - id: check
         env:
-          ACCOUNT: ${{ secrets.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_ACCOUNT }}
-          USERNAME: ${{ secrets.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_USERNAME }}
+          ACCOUNT: ${{ vars.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_ACCOUNT }}
+          USERNAME: ${{ vars.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_USERNAME }}
           PASSWORD: ${{ secrets.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_PASSWORD }}
         run: |
           if [ -n "$ACCOUNT" ] && [ -n "$USERNAME" ] && [ -n "$PASSWORD" ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice title=Snowflake account test skipped::Store SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_ACCOUNT, SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_USERNAME, and SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_PASSWORD as repository secrets to run the Snowflake conformance suite."
+            echo "::notice title=Snowflake account test skipped::Store SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_ACCOUNT and SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_USERNAME as repository variables and SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_PASSWORD as a repository secret to run the Snowflake conformance suite."
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
   conformance:
-    needs: secrets
-    if: needs.secrets.outputs.present == 'true'
+    needs: credentials
+    if: needs.credentials.outputs.present == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # As in ci.yml, without incremental state or full debug info.
@@ -69,7 +70,7 @@ jobs:
       # database of its own, as the enterprise repository's CI does.
       - name: Run the Snowflake conformance suite
         env:
-          SNOWFLAKE_TEST_ACCOUNT: ${{ secrets.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_ACCOUNT }}
-          SNOWFLAKE_TEST_USER: ${{ secrets.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_USERNAME }}
+          SNOWFLAKE_TEST_ACCOUNT: ${{ vars.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_TEST_USER: ${{ vars.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_USERNAME }}
           SNOWFLAKE_TEST_PASSWORD: ${{ secrets.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_PASSWORD }}
         run: nix develop --command cargo test -p connector-snowflake --test conformance -- --nocapture

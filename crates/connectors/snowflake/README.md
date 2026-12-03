@@ -485,12 +485,14 @@ the suite cancels them, so it costs credits.
 The workflow `.github/workflows/snowflake-account.yml` runs the suite
 against the Snowflake account that the ScalarDB Analytics enterprise
 repository's CI uses, every Monday at 06:00 UTC and when started by hand,
-never for a pull request or push. It logs in with a password from the repository secrets
-`SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_ACCOUNT`,
-`SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_USERNAME`, and
-`SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_PASSWORD`, the same names as in that
-repository, with the user's default warehouse and role and a database of its
-own; when a secret is missing, it skips the run with a notice and succeeds.
+never for a pull request or push. It logs in with a password, reading the
+account and user from the repository variables
+`SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_ACCOUNT` and
+`SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_USERNAME` and the password from the
+repository secret `SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_PASSWORD`, the same names
+as in that repository, with the user's default warehouse and role and a
+database of its own; when one of them is missing, it skips the run with a
+notice and succeeds.
 The account is on a free tier, whose quota frequent runs would exceed, so
 the suite runs no more often than that.
 
