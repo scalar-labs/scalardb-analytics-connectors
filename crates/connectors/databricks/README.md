@@ -7,12 +7,15 @@ Data Source: the connector reads Unity Catalog through
 [type mapping](#type-mapping), whatever format or federated source holds a
 table's data.
 
-The connector has not yet run against a workspace. What the driver does
-was read from its source and its dependencies at the shipped version, and
-what Databricks returns from its documentation and from the responses
-databricks-sql-go records in its tests. What neither settles is marked as
-to verify, and [Known limitations](#known-limitations) lists each item; the
-[conformance suite](#tests) checks them once it runs.
+The [conformance suite](#tests) has run against an Azure Databricks
+workspace, but has not yet passed: its metadata, read, schema-change, and
+error cases passed, and it stopped in the cases that stop a read at the
+source ([Known limitations](#known-limitations)). What the driver does was
+otherwise read from its source and its dependencies at the shipped version,
+and what Databricks returns from its documentation and from the responses
+databricks-sql-go records in its tests. What none of these settles is
+marked as to verify, and [Known limitations](#known-limitations) lists
+each item.
 
 ## Data Source access
 
@@ -228,12 +231,9 @@ connector reads is not mapped.
 Whether a string column has a collation is read from `full_data_type`,
 such as `string collate UTF8_LCASE`, because `information_schema.columns`
 has no collation column; a string type that names no collation is taken as
-`UTF8_BINARY`, the default collation. That a collated string's
-`full_data_type` names its collation is to verify: Databricks documents
-`full_data_type` as the type as specified in the column definition and
-shows no collated example. If it does not, a collated column's comparisons
-would run remotely with another meaning. The conformance suite reads such a
-column's type and filters on it.
+`UTF8_BINARY`, the default collation. The workspace the suite ran against
+gives a `string collate UTF8_LCASE` column that `full_data_type`, and every
+other type in the fixture the spelling the mapping reads.
 
 ## Coverage
 
@@ -276,19 +276,27 @@ values with none, so no session setting changes a comparison.
 
 ## Known limitations
 
-The connector has not run against a workspace, so the conformance fixture
-states no deviation yet. To verify against a workspace, each checked by the
-suite where it can be:
+The conformance suite has not passed against a workspace, so the fixture
+states no deviation yet. In the one workspace it ran against:
 
-- that `char(n)` values arrive padded with spaces;
-- the `full_data_type` spellings, and that a collated string's names its
-  collation, on which text pushdown under `UTF8_BINARY` depends;
-- the HTTP statuses the error table reads: which of `401` and `403` the
-  workspace answers a rejected personal access token with, since `403` is
-  read as `permission denied`; that the OAuth token endpoint answers a
-  rejected service principal with `invalid_client`; and what an HTTP path
-  that names no warehouse is answered with, which is a retryable
-  `connection` error unless it is `401` or `403`;
+- the suite stopped progressing at its first case that cancels a read
+  waiting for its first batch, and that read's statement kept running at
+  the warehouse until it was cancelled through the API seventeen minutes
+  later;
+- the query history API answers every query's text as `<REDACTED>`, so the
+  fixture, which finds its queries by the schema name in their text, sees
+  none running, and its checks that a read stops at the source pass
+  whether it stops or not;
+- the workspace answers a rejected personal access token with `403
+  Forbidden` and the reason `Invalid access token.`, which databricks-sql-go
+  leaves out of its message, so a `403` is read as rejected credentials;
+- an HTTP path that names no warehouse is answered with `404`
+  (`ENDPOINT_NOT_FOUND`), which is read as a retryable `connection` error.
+
+To verify against a workspace, each checked by the suite where it can be:
+
+- that the OAuth token endpoint answers a rejected service principal with
+  `invalid_client`;
 - whether opening a session waits for a stopped warehouse to start
   ([Warehouse start and cost](#warehouse-start-and-cost));
 - whether `DESCRIBE TABLE ... AS JSON` offers a table identifier, which
@@ -340,8 +348,9 @@ such warehouses, and opening a session fails.
 Metadata requests cannot be made to wait at Databricks: Unity Catalog's
 `information_schema` takes no locks a reader could wait for. The suite's
 checks that a cancelled or expired metadata request stops at the source
-therefore do not run for this connector; cancellation and timeouts of
-reads, which use the same driver cancellation, are checked.
+therefore do not run for this connector. Cancellation and timeouts of
+reads, which use the same driver cancellation, are checked only once the
+fixture can see its queries ([Known limitations](#known-limitations)).
 
 The `hive_metastore` catalog is not read, because `information_schema` does
 not describe it. Reading a table is one `SELECT`, which reads one snapshot
