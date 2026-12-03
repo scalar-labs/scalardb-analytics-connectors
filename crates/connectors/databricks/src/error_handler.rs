@@ -124,6 +124,12 @@ pub(crate) fn classify(sqlstate: &[u8; 5], message: &str) -> Option<ErrorClass> 
 /// request, `unexpected HTTP status 401 Unauthorized`, and the OAuth token
 /// endpoint's rejection of the client credentials, as golang.org/x/oauth2
 /// reports it.
+///
+/// The workspace answers a rejected personal access token with `403
+/// Forbidden`, saying `Invalid access token.` only in a header and the body,
+/// which databricks-sql-go leaves out of its message; so a `403` is read as
+/// rejected credentials. A principal that lacks a privilege on an object is
+/// told so by an error class, such as `INSUFFICIENT_PERMISSIONS`.
 fn http_failure(message: &str) -> Option<ErrorClass> {
     let status = message
         .split("unexpected HTTP status ")
@@ -136,8 +142,7 @@ fn http_failure(message: &str) -> Option<ErrorClass> {
     .iter()
     .any(|text| message.contains(text));
     match status {
-        Some("401") => Some(rejected_credentials()),
-        Some("403") => Some(permission_denied()),
+        Some("401" | "403") => Some(rejected_credentials()),
         _ => rejected_client.then(rejected_credentials),
     }
 }
@@ -356,7 +361,7 @@ mod tests {
             ),
             (
                 "request error after 1 attempt(s): unexpected HTTP status 403 Forbidden",
-                (ErrorKind::PermissionDenied, false),
+                (ErrorKind::Authentication, false),
             ),
             (
                 "Post \"https://adb-1.2.azuredatabricks.net:443/sql/1.0/warehouses/abc\": \
