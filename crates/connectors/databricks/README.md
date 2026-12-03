@@ -282,11 +282,16 @@ states no deviation yet. In the one workspace it ran against:
 - the suite stopped progressing at its first case that cancels a read
   waiting for its first batch, and that read's statement kept running at
   the warehouse until it was cancelled through the API seventeen minutes
-  later;
+  later. The run's output was lost, so which call waited is not known;
+  the ways the driver can keep a cancelled read waiting or its statement
+  running, found in its source and reproduced against a local stand-in for
+  the warehouse, are listed below. The suite now fails a stop case that
+  does not end within two minutes, naming the step it waited in;
 - the query history API answers every query's text as `<REDACTED>`, so the
-  fixture, which finds its queries by the schema name in their text, sees
-  none running, and its checks that a read stops at the source pass
-  whether it stops or not;
+  fixture, which found its queries by the schema name in their text, saw
+  none running, and its checks that a read stops at the source passed
+  whether it stopped or not. The fixture now finds them without their text
+  ([Tests](#tests)); that this works in a workspace is to verify;
 - the workspace answers a rejected personal access token with `403
   Forbidden` and the reason `Invalid access token.`, which databricks-sql-go
   leaves out of its message, so a `403` is read as rejected credentials;
@@ -325,11 +330,31 @@ statement while it runs, and afterwards ends the read at its next pull. A
 pull already waiting for a result page or a CloudFetch download completes
 that batch first, since the driver cannot interrupt it; releasing the read
 then closes the operation with `CloseOperation` and aborts the downloads
-still in flight. A cancel that comes while the request sending the
-statement is in flight ends the read but cannot reach the statement, which
-runs to its end at the warehouse; one that comes the instant before the
-driver starts executing the statement is lost to the driver, so the read
-returns the stop only once the statement has finished.
+still in flight.
+
+databricks-sql-go 1.19, which the driver uses, run against a local
+stand-in for the warehouse, shows three cases in which a cancelled read
+does not stop at once:
+
+- a cancel that comes while the request sending the statement is in
+  flight aborts that request, so the driver has no handle to send
+  `CancelOperation` for: the read ends at once, but the statement, if the
+  warehouse received it, runs to its end there;
+- the driver waits for the statement by asking the warehouse for its
+  status once a second, with requests the cancel does not interrupt: a
+  cancel that comes while one is unanswered takes effect only when it is
+  answered;
+- the driver sends `CancelOperation` with a request the cancel does not
+  bound either, and returns only once the warehouse answers it.
+
+Each of these requests waits up to 15 minutes for an answer. Whether the
+warehouse ever holds a status or cancel request that long is to verify.
+
+The driver forgets a cancel that comes before it begins executing a
+statement. The connector therefore keeps a statement whose read was
+cancelled from being executed, and repeats a cancel the driver answers that
+way while it hands the statement to the driver, until the driver stops the
+execution.
 
 The library's connection timeout does not limit opening a session, as the
 contract requires: the driver has no option for it, so opening a session
@@ -349,8 +374,9 @@ Metadata requests cannot be made to wait at Databricks: Unity Catalog's
 `information_schema` takes no locks a reader could wait for. The suite's
 checks that a cancelled or expired metadata request stops at the source
 therefore do not run for this connector. Cancellation and timeouts of
-reads, which use the same driver cancellation, are checked only once the
-fixture can see its queries ([Known limitations](#known-limitations)).
+reads, which use the same driver cancellation, are checked through the
+query history, which the fixture reads without the queries' text
+([Tests](#tests)).
 
 The `hive_metastore` catalog is not read, because `information_schema` does
 not describe it. Reading a table is one `SELECT`, which reads one snapshot
@@ -403,7 +429,22 @@ warehouse and runs queries that take minutes until the suite cancels them,
 so it costs warehouse time.
 
 The fixture observes whether a query still runs through the query history
-API, filtered by the run's schema name. Its waiting read is a view that
+API. The workspace may hide every query's text, so the fixture does not
+read it: a query of the connector is one of the principal on the warehouse,
+started since the run began, other than the statements the fixture runs
+itself, and it still runs until the history marks it final. The history
+lists a query only after a delay, so before answering that none runs the
+fixture runs a statement and waits until the history lists it. When it
+prepares, the fixture checks that the history lists a statement of its
+waiting read while it runs and marks it final once cancelled, and fails
+otherwise, since the stop checks could not then fail. The principal must
+therefore run nothing else on the warehouse during the run.
+
+A stop case that does not end within two minutes fails the test, naming the
+case and the step it waited in; the fixture then cancels the connector's
+queries still running and drops its schemas before the process ends. When
+the test ends otherwise, it cancels them too. Setting `DATABRICKS_LOG_LEVEL`
+to `debug` makes the driver log its requests to the warehouse. Its waiting read is a view that
 counts a hundred billion generated rows in one task, and its long read a
 view of that many rows. It breaks connections with a local HTTPS CONNECT
 proxy that `HTTPS_PROXY` names: the driver checks the workspace's
