@@ -8,11 +8,17 @@
 //! connector's credentials, so the principal needs `USE CATALOG` and
 //! `CREATE SCHEMA` on the catalog, "Can Use" on the warehouse, and, for the
 //! query history, to see its own queries.
+//!
+//! A workspace may answer every query's text as `<REDACTED>`, so the fixture
+//! finds the connector's queries without their text: they are the queries of
+//! the fixture's principal on the warehouse, started since the run began,
+//! other than the statements the fixture ran itself.
 
 use std::{
+    collections::HashSet,
     sync::{Mutex, PoisonError},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use connector_sdk::SecretString;
@@ -48,6 +54,13 @@ pub struct Workspace {
     client: reqwest::Client,
     /// An OAuth access token and when it was fetched.
     token: Mutex<Option<(String, Instant)>>,
+    /// When the run began, in milliseconds since the Unix epoch; the query
+    /// history is read from then on.
+    started_ms: u128,
+    /// The principal's user ID, which the query history records queries by.
+    user_id: Mutex<Option<String>>,
+    /// The statements the fixture ran itself, which are not the connector's.
+    own_statements: Mutex<HashSet<String>>,
 }
 
 impl Workspace {
@@ -101,6 +114,14 @@ impl Workspace {
             runtime,
             client,
             token: Mutex::new(None),
+            // A second earlier, so that clock skew cannot hide a query.
+            started_ms: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+                - 1000,
+            user_id: Mutex::new(None),
+            own_statements: Mutex::new(HashSet::new()),
         })
     }
 
@@ -214,6 +235,12 @@ impl Workspace {
                     .to_string(),
                 ),
         );
+        if let Some(id) = response["statement_id"].as_str() {
+            self.own_statements
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(id.to_owned());
+        }
         // A stopped warehouse starts first, which can take minutes.
         let deadline = Instant::now() + Duration::from_secs(900);
         loop {
@@ -246,24 +273,144 @@ impl Workspace {
             .collect())
     }
 
-    /// How many queries on the warehouse are queued or running whose text
-    /// contains `marker`, as the query history shows them.
-    pub fn running_queries(&self, marker: &str) -> usize {
-        let response = self.api(self.client.get(format!(
-            "https://{}/api/2.0/sql/history/queries?filter_by.warehouse_ids={}\
-             &filter_by.statuses=QUEUED&filter_by.statuses=RUNNING&max_results=1000",
-            self.host,
-            self.warehouse_id()
-        )));
-        response["res"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|query| {
-                query["query_text"]
-                    .as_str()
-                    .is_some_and(|text| text.contains(marker))
-            })
-            .count()
+    /// Submits `statement` without waiting for it and returns its statement
+    /// ID. The statement is not counted as the fixture's own, so it stands
+    /// in for a query of the connector.
+    pub fn submit(&self, statement: &str) -> String {
+        let response = self.api(
+            self.client
+                .post(format!("https://{}/api/2.0/sql/statements/", self.host))
+                .header("content-type", "application/json")
+                .body(
+                    json!({
+                        "warehouse_id": self.warehouse_id(),
+                        "statement": statement,
+                        "wait_timeout": "0s",
+                        "on_wait_timeout": "CONTINUE",
+                    })
+                    .to_string(),
+                ),
+        );
+        response["statement_id"]
+            .as_str()
+            .expect("the workspace returns the statement ID")
+            .to_owned()
     }
+
+    /// Requests that a statement stop; the workspace stops it asynchronously.
+    pub fn cancel(&self, statement_id: &str) {
+        self.api(self.client.post(format!(
+            "https://{}/api/2.0/sql/statements/{statement_id}/cancel",
+            self.host
+        )));
+    }
+
+    /// The principal's user ID, as the query history records it.
+    fn user_id(&self) -> String {
+        let mut user_id = self.user_id.lock().unwrap_or_else(PoisonError::into_inner);
+        user_id
+            .get_or_insert_with(|| {
+                let me = self.api(
+                    self.client
+                        .get(format!("https://{}/api/2.0/preview/scim/v2/Me", self.host)),
+                );
+                me["id"]
+                    .as_str()
+                    .expect("the workspace returns the principal's ID")
+                    .to_owned()
+            })
+            .clone()
+    }
+
+    /// The queries of the principal on the warehouse, started since the run
+    /// began, as the query history lists them, filtered further by
+    /// `filter`, a query string of more `filter_by` parameters.
+    fn history(&self, filter: &str) -> Vec<Value> {
+        let mut queries = Vec::new();
+        let mut page_token: Option<String> = None;
+        loop {
+            let mut url = format!(
+                "https://{}/api/2.0/sql/history/queries?max_results=1000\
+                 &filter_by.warehouse_ids={}&filter_by.user_ids={}\
+                 &filter_by.query_start_time_range.start_time_ms={}{filter}",
+                self.host,
+                self.warehouse_id(),
+                self.user_id(),
+                self.started_ms,
+            );
+            if let Some(token) = &page_token {
+                url.push_str("&page_token=");
+                url.push_str(&token.replace('+', "%2B"));
+            }
+            let response = self.api(self.client.get(url));
+            queries.extend(response["res"].as_array().into_iter().flatten().cloned());
+            page_token = response["next_page_token"]
+                .as_str()
+                .filter(|_| response["has_next_page"].as_bool() == Some(true))
+                .map(str::to_owned);
+            if page_token.is_none() {
+                return queries;
+            }
+        }
+    }
+
+    /// The statement IDs of the queries the connector may still be running:
+    /// those of the principal on the warehouse, started since the run began,
+    /// that have not reached a final state, other than the fixture's own.
+    pub fn unfinished_queries(&self) -> Vec<String> {
+        let own = self
+            .own_statements
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        self.history("")
+            .into_iter()
+            .filter(|query| !is_final(query))
+            .filter_map(|query| query["query_id"].as_str().map(str::to_owned))
+            .filter(|id| !own.contains(id))
+            .collect()
+    }
+
+    /// Runs a statement of the fixture's own and waits until the query
+    /// history lists it, so that it lists the queries started before it too.
+    pub fn await_history(&self) {
+        let before = self
+            .own_statements
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        self.sql("SELECT 1");
+        let marker = self
+            .own_statements
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .difference(&before)
+            .next()
+            .cloned()
+            .expect("the marker statement has an ID");
+        let deadline = Instant::now() + HISTORY_DELAY;
+        while self
+            .history(&format!("&filter_by.statement_ids={marker}"))
+            .is_empty()
+        {
+            assert!(
+                Instant::now() < deadline,
+                "the query history does not list the fixture's statement {marker} after \
+                 {HISTORY_DELAY:?}, so it cannot show whether the connector's queries stopped"
+            );
+            thread::sleep(Duration::from_millis(500));
+        }
+    }
+}
+
+/// How long the query history may take to list a query.
+pub const HISTORY_DELAY: Duration = Duration::from_secs(60);
+
+/// Whether a query in the query history has reached a final state.
+fn is_final(query: &Value) -> bool {
+    query["is_final"].as_bool() == Some(true)
+        || matches!(
+            query["status"].as_str(),
+            Some("FINISHED" | "FAILED" | "CANCELED")
+        )
 }
