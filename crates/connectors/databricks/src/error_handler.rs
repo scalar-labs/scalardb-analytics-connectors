@@ -69,6 +69,13 @@ const FAILED_REQUESTS: [&str; 8] = [
     "close operation request error",
 ];
 
+/// How databricks-sql-go reports a statement that the warehouse reports as
+/// cancelled while the driver waits for it to finish. The connector's own
+/// cancellation of a read is reported as `cancellation` before the driver's
+/// error is read, so this statement was cancelled by someone else, such as
+/// an administrator or the warehouse stopping.
+const CANCELLED_AT_SOURCE: &str = "unexpected operation state CANCELED_STATE";
+
 /// Classifies a Databricks error by the error classes or codes its message
 /// names, by the HTTP status or OAuth error a failed connection reports, and
 /// by its SQLSTATE; `None` leaves it to the SQLSTATE classes and the ADBC
@@ -78,8 +85,18 @@ const FAILED_REQUESTS: [&str; 8] = [
 /// because Unity Catalog reports an object the principal holds no privilege
 /// on the same way. Any other failure while connecting, and any HTTP request
 /// to the workspace that failed, is a `connection` error, which makes the
-/// session unusable: the driver has lost track of the statement it ran.
+/// session unusable: the driver has lost track of the statement it ran. A
+/// statement cancelled at the warehouse by someone else is `data-source`,
+/// as the error classification table treats PostgreSQL's `query canceled`
+/// when the caller did not cancel.
 pub(crate) fn classify(sqlstate: &[u8; 5], message: &str) -> Option<ErrorClass> {
+    if message.contains(CANCELLED_AT_SOURCE) {
+        return Some(ErrorClass::new(
+            ErrorKind::DataSource,
+            false,
+            "the warehouse cancelled the statement",
+        ));
+    }
     let by_name = error_names(message).find_map(|name| {
         Some(match name {
             "UNAUTHENTICATED" => rejected_credentials(),
@@ -433,6 +450,11 @@ mod tests {
                 "databricks: request error: execute statement request error: Invalid \
                  SessionHandle",
                 (ErrorKind::Connection, true),
+            ),
+            (
+                b"\0\0\0\0\0",
+                "unexpected operation state CANCELED_STATE: ",
+                (ErrorKind::DataSource, false),
             ),
             (
                 b"\0\0\0\0\0",

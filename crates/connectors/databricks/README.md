@@ -317,7 +317,10 @@ workspace that failed, such as one whose connection broke, are
 its first line, and a syntax error's message loses its text, since
 Databricks quotes the statement there. Any other error the driver reports
 in the middle of a result stream reaches the connector as text only, so it
-is `data-source`.
+is `data-source`. A statement the warehouse reports as cancelled, when the
+connector did not cancel it, such as one an administrator cancelled, is
+`data-source`; the connector's own cancellation of a read is
+`cancellation`.
 
 A dropped table is `not found`, not `does not exist`: Unity Catalog reports
 a table the principal holds no privilege on the same way.
