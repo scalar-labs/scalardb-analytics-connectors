@@ -378,6 +378,17 @@ reads, which use the same driver cancellation, are checked through the
 query history, which the fixture reads without the queries' text
 ([Tests](#tests)).
 
+Releasing a read partway stops no statement at the warehouse, because none
+runs by then: the driver returns no row of a statement before the
+warehouse has finished it, waiting for `FINISHED_STATE` before it fetches a
+result page, so a read's first batch arrives only after its statement has
+ended. The suite's check that releasing a stream partway stops the source
+query therefore does not run for this connector. In the one workspace the
+suite ran against, a read of rows the warehouse kept producing returned no
+first batch for two minutes, until the fixture cancelled its statement.
+Releasing a read closes its operation with `CloseOperation`, as described
+above.
+
 The `hive_metastore` catalog is not read, because `information_schema` does
 not describe it. Reading a table is one `SELECT`, which reads one snapshot
 of a Delta or Iceberg table; views over several tables and foreign tables

@@ -116,8 +116,8 @@ impl Fixture for PostgresFixture {
         ReadPlan::new([SCHEMA, "slow"], vec![("n", i32(true))]).build()
     }
 
-    fn long_read(&self) -> Plan {
-        ReadPlan::new([SCHEMA, "endless"], vec![("n", i32(true))]).build()
+    fn long_read(&self) -> Option<Plan> {
+        Some(ReadPlan::new([SCHEMA, "endless"], vec![("n", i32(true))]).build())
     }
 
     /// Holds an exclusive lock on `pg_enum`, which reading the enum column of

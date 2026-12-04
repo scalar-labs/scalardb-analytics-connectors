@@ -58,15 +58,10 @@ const PROXY_PORT: &str = "DATABRICKS_CONFORMANCE_PROXY_PORT";
 /// minute against a running warehouse.
 const STOP_CASE_LIMIT: Duration = Duration::from_secs(120);
 
-/// The stop cases that read [`Fixture::waiting_read`] or
-/// [`Fixture::long_read`], in the order the suite runs them; the fixture
-/// names a case by how many of these reads were asked for before it.
-const STOP_CASES: [&str; 4] = [
-    "CancelledPull",
-    "ExpiredRead",
-    "ReleasedStream",
-    "BrokenConnection",
-];
+/// The stop cases that read [`Fixture::waiting_read`], in the order the
+/// suite runs them; the fixture names a case by how many of these reads
+/// were asked for before it.
+const STOP_CASES: [&str; 3] = ["CancelledPull", "ExpiredRead", "BrokenConnection"];
 
 #[test]
 fn the_databricks_connector_meets_the_contract() {
@@ -414,15 +409,13 @@ impl Fixture for DatabricksFixture {
         .build()
     }
 
-    /// A view of a hundred billion generated rows, whose first rows arrive
-    /// while the warehouse produces the rest.
-    fn long_read(&self) -> Plan {
-        self.start_stop_case();
-        ReadPlan::new(
-            self.table("endless").each_ref().map(String::as_str),
-            vec![("n", i64(false))],
-        )
-        .build()
+    /// The driver returns no row of a statement before the warehouse has
+    /// finished it: it waits for the statement to reach `FINISHED_STATE`
+    /// before it fetches a result page. A view of rows the warehouse keeps
+    /// producing therefore never returns a first batch, and once a batch is
+    /// returned no statement runs that releasing the stream could stop.
+    fn long_read(&self) -> Option<Plan> {
+        None
     }
 
     /// Unity Catalog's `information_schema` takes no locks that a reader

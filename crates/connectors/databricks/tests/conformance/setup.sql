@@ -96,7 +96,6 @@ CREATE TABLE ${schema}.tightened (id INT NOT NULL, value INT);
 INSERT INTO ${schema}.tightened VALUES (1, 1);
 
 -- The waiting read, which counts in one task for minutes before it returns
--- its one row, and the long read, whose rows the warehouse keeps producing.
+-- its one row.
 CREATE VIEW ${schema}.slow AS
   SELECT CAST(count(*) AS BIGINT) AS n FROM range(0, 100000000000, 1, 1) WHERE hash(id) = 0;
-CREATE VIEW ${schema}.endless AS SELECT id AS n FROM range(0, 100000000000);
