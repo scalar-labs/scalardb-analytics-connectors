@@ -7,10 +7,11 @@ Data Source: the connector reads Unity Catalog through
 [type mapping](#type-mapping), whatever format or federated source holds a
 table's data.
 
-The [conformance suite](#tests) has run against an Azure Databricks
-workspace, but has not yet passed: its metadata, read, schema-change, and
-error cases passed, and it stopped in the cases that stop a read at the
-source ([Known limitations](#known-limitations)). What the driver does was
+The [conformance suite](#tests) has passed once against an Azure
+Databricks workspace, but its cases that cancel a read, let it expire, or
+break its connection stopped the read before its statement reached the
+warehouse, so they did not show that a running statement stops
+([Known limitations](#known-limitations)). What the driver does was
 otherwise read from its source and its dependencies at the shipped version,
 and what Databricks returns from its documentation and from the responses
 databricks-sql-go records in its tests. What none of these settles is
@@ -276,8 +277,16 @@ values with none, so no session setting changes a comparison.
 
 ## Known limitations
 
-The conformance suite has not passed against a workspace, so the fixture
-states no deviation yet. In the one workspace it ran against:
+The fixture states no deviation. In the one workspace the suite ran
+against:
+
+- the suite passed on its fifth run. Its cases that cancel a read, let it
+  expire, or break its connection do so 0.5 to 1 second after the first
+  pull begins, while the connector still checks the table's schema with
+  its `information_schema` statements, which took about a second there:
+  the query history lists no statement of the read in any of these cases.
+  That the connector stops a read whose statement is running at the
+  warehouse is therefore to verify;
 
 - the suite stopped progressing at its first case that cancels a read
   waiting for its first batch, and that read's statement kept running at
