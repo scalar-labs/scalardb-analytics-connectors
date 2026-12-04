@@ -140,8 +140,8 @@ impl Fixture for SqlServerFixture {
         ReadPlan::new([SCHEMA, "slow"], vec![("n", i32(true))]).build()
     }
 
-    fn long_read(&self) -> Plan {
-        ReadPlan::new([SCHEMA, "endless"], vec![("n", i32(true))]).build()
+    fn long_read(&self) -> Option<Plan> {
+        Some(ReadPlan::new([SCHEMA, "endless"], vec![("n", i32(true))]).build())
     }
 
     /// Holds a schema modification lock on `blocked` in an open transaction,

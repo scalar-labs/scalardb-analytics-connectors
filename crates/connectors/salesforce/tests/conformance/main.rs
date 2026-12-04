@@ -334,8 +334,8 @@ impl Fixture for SalesforceFixture {
         ReadPlan::new([NAMESPACE, "Slow__c"], vec![("Id", text(false))]).build()
     }
 
-    fn long_read(&self) -> Plan {
-        ReadPlan::new([NAMESPACE, "Endless__c"], vec![("Id", text(false))]).build()
+    fn long_read(&self) -> Option<Plan> {
+        Some(ReadPlan::new([NAMESPACE, "Endless__c"], vec![("Id", text(false))]).build())
     }
 
     /// Makes describe requests for `Blocked__c` wait.
