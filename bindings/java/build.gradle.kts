@@ -1,0 +1,100 @@
+// The Java binding of the connector API. Its native side is two libraries:
+// the JNI library libconnector_api_jni (crates/connector-api-jni), which
+// calls the connector library libconnector_api (crates/connector-api)
+// through its C API.
+
+plugins {
+    `java-library`
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(11)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    testImplementation(platform("org.junit:junit-bom:5.11.4"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
+}
+
+val repositoryRoot = rootDir.resolve("../..").canonicalFile
+
+// The tests load the libraries built from this checkout, into its own target
+// directory so that a shared CARGO_TARGET_DIR never supplies a stale build.
+val cargoTargetDirectory = repositoryRoot.resolve("target")
+val connectorLibrary = cargoTargetDirectory.resolve("debug/" + System.mapLibraryName("connector_api"))
+val jniLibrary = cargoTargetDirectory.resolve("debug/" + System.mapLibraryName("connector_api_jni"))
+
+val buildNativeLibraries by tasks.registering(Exec::class) {
+    description = "Builds libconnector_api and libconnector_api_jni for the tests."
+    workingDir = repositoryRoot
+    commandLine(
+        "cargo", "build", "-p", "connector-api", "-p", "connector-api-jni",
+        "--target-dir", cargoTargetDirectory.path,
+    )
+}
+
+// The platform directory under which a jar carries the libraries; it matches
+// BundledLibrary.platform().
+val nativePlatform: String = run {
+    val osName = System.getProperty("os.name")
+    val os = when {
+        osName.startsWith("Linux") -> "linux"
+        osName.startsWith("Mac OS X") -> "osx"
+        else -> error("no connector library is built for $osName")
+    }
+    val arch = when (val osArch = System.getProperty("os.arch")) {
+        "amd64", "x86_64" -> "x86_64"
+        "aarch64", "arm64" -> "aarch64"
+        else -> error("no connector library is built for $osArch")
+    }
+    "$os-$arch"
+}
+
+// The test classpath carries both libraries where a jar would, so that the
+// binding extracts the JNI library in every test and the connector library
+// in loadBundled(). Assembling every platform's libraries into the published
+// jar is left to publishing.
+val bundleNativeLibraries by tasks.registering(Sync::class) {
+    dependsOn(buildNativeLibraries)
+    from(connectorLibrary, jniLibrary)
+    into(layout.buildDirectory.dir("bundled-libraries/com/scalar/db/analytics/connector/native/$nativePlatform"))
+}
+val bundledLibraries = layout.buildDirectory.dir("bundled-libraries")
+
+sourceSets.test {
+    runtimeClasspath += files(bundledLibraries).builtBy(bundleNativeLibraries)
+}
+
+tasks.test {
+    useJUnitPlatform()
+    // Loading and initializing the library are once per process, so each
+    // test class gets a JVM of its own.
+    forkEvery = 1
+    systemProperty("connector.library", connectorLibrary.path)
+    systemProperty("connector.jniLibrary", jniLibrary.path)
+    systemProperty("connector.bundledLibraries", bundledLibraries.get().asFile.path)
+    // Extracted libraries stay in the build directory.
+    systemProperty(
+        "scalardb.analytics.connector.extractDirectory",
+        layout.buildDirectory.dir("extracted-libraries").get().asFile.path,
+    )
+    systemProperty(
+        "connector.header",
+        repositoryRoot.resolve("crates/connector-api/include/scalardb_analytics_connector.h").path,
+    )
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
