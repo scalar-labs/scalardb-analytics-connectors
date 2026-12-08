@@ -48,6 +48,9 @@ if (!library.isInitialized()) {
   even a copy, is refused. The file must be of the binding's version.
 - A JVM loads the binding from one class loader: a second class loader cannot
   load the same JNI library file.
+- One component in the process owns initialization and shutdown; the others
+  check `isInitialized()` ("Units and concurrency" in
+  [the connector contract](../../docs/connector-contract.md#units-and-concurrency)).
 
 The JNI library opens `libconnector_api` with
 `dlopen(path, RTLD_NOW | RTLD_LOCAL)` and never closes it. The dynamic linker
@@ -58,9 +61,6 @@ namespace, since the JNI library looks up its one function in the handle, and
 `RTLD_NOW` makes a missing dependency fail the load rather than a later call.
 The C function table has no version of its own, so the JNI library checks
 that `library_version` in the static information matches its own version.
-- One component in the process owns initialization and shutdown; the others
-  check `isInitialized()` ("Units and concurrency" in
-  [the connector contract](../../docs/connector-contract.md#units-and-concurrency)).
 
 ## Data Sources and sessions
 
@@ -103,7 +103,7 @@ nix develop --command gradle -p bindings/java build
 
 The build compiles and tests with the Java 11 toolchain that the development
 shell registers with Gradle. The tests build `libconnector_api` and
-`libconnector_api_jni` into the repository's `target/`, put both on the test
-classpath where the jar carries them, and open the connector library both as a
-file and as a bundled resource. Each test class runs in a JVM of its own,
+`libconnector_api_jni` into the repository's `target/java-binding`, put both
+on the test classpath where the jar carries them, and open the connector
+library both as a file and as a bundled resource. Each test class runs in a JVM of its own,
 because loading and initialization are once per process.
