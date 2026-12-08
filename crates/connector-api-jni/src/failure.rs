@@ -92,6 +92,15 @@ impl ReturnedError {
         // that is freed only when `self` is dropped.
         unsafe { &*self.error }
     }
+
+    /// Returns the error's kind as the C enumeration's value. It is read as
+    /// an integer rather than as the Rust enumeration, for which a value this
+    /// library does not declare would be undefined behaviour; Java rejects
+    /// such a value.
+    fn kind(&self) -> i32 {
+        // SAFETY: as in `view`; a C enumeration is stored as an `int`.
+        unsafe { (&raw const (*self.error).kind).cast::<i32>().read() }
+    }
 }
 
 impl Drop for ReturnedError {
@@ -115,11 +124,11 @@ impl<T: Default> ErrorPolicy<T, Failure> for ThrowConnectorException {
     ) -> jni::errors::Result<T> {
         if !env.exception_check() {
             match &failure {
-                Failure::Connector(error) => {
-                    let error = error.view();
+                Failure::Connector(returned) => {
+                    let error = returned.view();
                     throw(
                         env,
-                        error.kind,
+                        returned.kind(),
                         error.retryable,
                         &text(error.message).unwrap_or_default(),
                         text(error.data_source_code).as_deref(),
@@ -128,7 +137,7 @@ impl<T: Default> ErrorPolicy<T, Failure> for ThrowConnectorException {
                 }
                 Failure::InvalidRequest(message) => throw(
                     env,
-                    ScalardbAnalyticsConnectorErrorKind::InvalidRequest,
+                    ScalardbAnalyticsConnectorErrorKind::InvalidRequest as i32,
                     false,
                     message,
                     None,
@@ -136,7 +145,7 @@ impl<T: Default> ErrorPolicy<T, Failure> for ThrowConnectorException {
                 )?,
                 Failure::NotOpen => throw(
                     env,
-                    ScalardbAnalyticsConnectorErrorKind::InvalidState,
+                    ScalardbAnalyticsConnectorErrorKind::InvalidState as i32,
                     false,
                     "libconnector_api is not opened; load the binding with ConnectorLibrary",
                     None,
@@ -154,7 +163,7 @@ impl<T: Default> ErrorPolicy<T, Failure> for ThrowConnectorException {
                 )?,
                 Failure::Jni(error) => throw(
                     env,
-                    ScalardbAnalyticsConnectorErrorKind::Internal,
+                    ScalardbAnalyticsConnectorErrorKind::Internal as i32,
                     false,
                     &format!("a JNI call of the Java binding failed: {error}"),
                     None,
@@ -178,7 +187,7 @@ impl<T: Default> ErrorPolicy<T, Failure> for ThrowConnectorException {
         if !env.exception_check() {
             throw(
                 env,
-                ScalardbAnalyticsConnectorErrorKind::Internal,
+                ScalardbAnalyticsConnectorErrorKind::Internal as i32,
                 false,
                 "the Java binding panicked",
                 None,
@@ -192,7 +201,7 @@ impl<T: Default> ErrorPolicy<T, Failure> for ThrowConnectorException {
 /// Throws a `ConnectorException` through its package-private constructor.
 fn throw(
     env: &mut Env<'_>,
-    kind: ScalardbAnalyticsConnectorErrorKind,
+    kind: i32,
     retryable: bool,
     message: &str,
     data_source_code: Option<&str>,
@@ -205,7 +214,7 @@ fn throw(
         jni_str!("com/scalar/db/analytics/connector/ConnectorException"),
         jni_sig!("(IZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
         &[
-            JValue::Int(kind as i32),
+            JValue::Int(kind),
             JValue::Bool(retryable),
             JValue::Object(&message),
             JValue::Object(&data_source_code),
@@ -250,8 +259,9 @@ pub(crate) fn text(text: ScalardbAnalyticsConnectorString) -> Option<String> {
     if text.data.is_null() {
         return None;
     }
-    // SAFETY: output text points to `length` bytes and lives as long as the
-    // error it belongs to.
+    // SAFETY: output text points to `length` bytes and lives as long as what
+    // it belongs to, which the caller holds: an error, or the static
+    // information, which lives for the process.
     let bytes = unsafe { slice::from_raw_parts(text.data.cast::<u8>(), text.length) };
     Some(String::from_utf8_lossy(bytes).into_owned())
 }

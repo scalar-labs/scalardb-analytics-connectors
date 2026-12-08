@@ -58,8 +58,9 @@ pub struct ScalardbAnalyticsConnectorNameFilter {
 
 /// The kind of a connector error.
 ///
-/// The library opened is checked to be of this library's version, so every
-/// kind it returns is one declared here.
+/// The library opened is checked to be of this library's version, but a
+/// returned error's kind is still read as an integer, so that a kind not
+/// declared here is not undefined behaviour.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(
