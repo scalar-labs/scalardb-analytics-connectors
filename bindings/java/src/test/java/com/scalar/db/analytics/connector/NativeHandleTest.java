@@ -14,6 +14,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 /** The guard between calls on a handle and its close, without native code. */
@@ -40,9 +41,21 @@ class NativeHandleTest {
                         return pointer;
                       }));
       assertTrue(entered.await(10, TimeUnit.SECONDS));
-      Future<?> close = threads.submit(handle::close);
+      AtomicReference<Thread> closer = new AtomicReference<>();
+      Future<?> close =
+          threads.submit(
+              () -> {
+                closer.set(Thread.currentThread());
+                handle.close();
+              });
 
-      Thread.sleep(200);
+      // Wait until the close blocks on the guard, or returns if the guard is broken.
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (!close.isDone()
+          && (closer.get() == null || closer.get().getState() != Thread.State.WAITING)) {
+        assertTrue(System.nanoTime() < deadline, "the close neither blocked nor returned");
+        Thread.onSpinWait();
+      }
       assertFalse(close.isDone());
       assertEquals(0, closed.get());
 
