@@ -559,6 +559,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "connector-api-jni"
+version = "0.1.0"
+dependencies = [
+ "cbindgen",
+ "jni",
+ "libloading",
+ "serde_json",
+]
+
+[[package]]
 name = "connector-mysql"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,257 @@
+//! How an entry point fails, and the Java exception each failure throws.
+//!
+//! | Failure | Java exception |
+//! | --- | --- |
+//! | An error returned by the C API | `ConnectorException` with the error's kind, retry flag, message, and Data Source code and message |
+//! | An input the C API cannot receive | `ConnectorException` of kind `INVALID_REQUEST` |
+//! | A call before `libconnector_api` is opened | `ConnectorException` of kind `INVALID_STATE` |
+//! | A `libconnector_api` file that cannot be used | `UnsatisfiedLinkError` |
+//! | A second opening of `libconnector_api` | `IllegalStateException` |
+//! | A JNI call that raised a Java exception | That exception |
+//! | Another JNI failure, or a panic | `ConnectorException` of kind `INTERNAL` |
+//!
+//! The kind crosses as the C enumeration's value, which the Java `ErrorKind`
+//! constants carry.
+
+use std::{
+    any::Any,
+    panic::{self, AssertUnwindSafe},
+    slice,
+};
+
+use jni::{
+    Env,
+    errors::ErrorPolicy,
+    jni_sig, jni_str,
+    objects::{JObject, JThrowable, JValue},
+    strings::JNIString,
+};
+
+use crate::{
+    ffi::{
+        ScalardbAnalyticsConnectorApi, ScalardbAnalyticsConnectorError,
+        ScalardbAnalyticsConnectorErrorKind, ScalardbAnalyticsConnectorString,
+    },
+    loader::{self, OpenError},
+};
+
+/// Why an entry point failed.
+pub(crate) enum Failure {
+    /// The C API returned an error.
+    Connector(ReturnedError),
+    /// A Java argument cannot be passed to the C API, such as text containing
+    /// U+0000; the message names the argument.
+    InvalidRequest(String),
+    /// A C API function was called before `libconnector_api` was opened.
+    NotOpen,
+    /// `libconnector_api` could not be opened.
+    Open(OpenError),
+    /// A JNI call failed.
+    Jni(jni::errors::Error),
+}
+
+impl From<OpenError> for Failure {
+    fn from(error: OpenError) -> Self {
+        Self::Open(error)
+    }
+}
+
+/// Returns the C API of the opened `libconnector_api`.
+pub(crate) fn api() -> Result<&'static ScalardbAnalyticsConnectorApi, Failure> {
+    loader::api().ok_or(Failure::NotOpen)
+}
+
+impl From<jni::errors::Error> for Failure {
+    fn from(error: jni::errors::Error) -> Self {
+        Self::Jni(error)
+    }
+}
+
+/// An error returned by a C API function, freed with `error_free` when dropped.
+pub(crate) struct ReturnedError {
+    error: *mut ScalardbAnalyticsConnectorError,
+    api: &'static ScalardbAnalyticsConnectorApi,
+}
+
+impl ReturnedError {
+    /// Converts the result of a function of `api`: null on success, or an
+    /// error the caller owns.
+    pub(crate) fn check(
+        api: &'static ScalardbAnalyticsConnectorApi,
+        error: *mut ScalardbAnalyticsConnectorError,
+    ) -> Result<(), Failure> {
+        if error.is_null() {
+            Ok(())
+        } else {
+            Err(Failure::Connector(Self { error, api }))
+        }
+    }
+
+    fn view(&self) -> &ScalardbAnalyticsConnectorError {
+        // SAFETY: the pointer is a non-null error that the C API returned and
+        // that is freed only when `self` is dropped.
+        unsafe { &*self.error }
+    }
+}
+
+impl Drop for ReturnedError {
+    fn drop(&mut self) {
+        // SAFETY: the error was returned by this C API and is freed only here.
+        unsafe { (self.api.error_free)(self.error) }
+    }
+}
+
+/// The error policy of every entry point: throws the Java exception for a
+/// failure, unless one is already pending, and returns the default value.
+pub(crate) struct ThrowConnectorException;
+
+impl<T: Default> ErrorPolicy<T, Failure> for ThrowConnectorException {
+    type Captures<'unowned_env_local: 'native_method, 'native_method> = ();
+
+    fn on_error<'unowned_env_local: 'native_method, 'native_method>(
+        env: &mut Env<'unowned_env_local>,
+        _captures: &mut (),
+        failure: Failure,
+    ) -> jni::errors::Result<T> {
+        if !env.exception_check() {
+            match &failure {
+                Failure::Connector(error) => {
+                    let error = error.view();
+                    throw(
+                        env,
+                        error.kind,
+                        error.retryable,
+                        &text(error.message).unwrap_or_default(),
+                        text(error.data_source_code).as_deref(),
+                        text(error.data_source_message).as_deref(),
+                    )?;
+                }
+                Failure::InvalidRequest(message) => throw(
+                    env,
+                    ScalardbAnalyticsConnectorErrorKind::InvalidRequest,
+                    false,
+                    message,
+                    None,
+                    None,
+                )?,
+                Failure::NotOpen => throw(
+                    env,
+                    ScalardbAnalyticsConnectorErrorKind::InvalidState,
+                    false,
+                    "libconnector_api is not opened; load the binding with ConnectorLibrary",
+                    None,
+                    None,
+                )?,
+                Failure::Open(OpenError::AlreadyOpen) => throw_new(
+                    env,
+                    jni_str!("java/lang/IllegalStateException"),
+                    "libconnector_api is already opened in this process",
+                )?,
+                Failure::Open(OpenError::Unusable(reason)) => throw_new(
+                    env,
+                    jni_str!("java/lang/UnsatisfiedLinkError"),
+                    &format!("cannot use the connector library {reason}"),
+                )?,
+                Failure::Jni(error) => throw(
+                    env,
+                    ScalardbAnalyticsConnectorErrorKind::Internal,
+                    false,
+                    &format!("a JNI call of the Java binding failed: {error}"),
+                    None,
+                    None,
+                )?,
+            }
+        }
+        Ok(T::default())
+    }
+
+    fn on_panic<'unowned_env_local: 'native_method, 'native_method>(
+        env: &mut Env<'unowned_env_local>,
+        _captures: &mut (),
+        payload: Box<dyn Any + Send + 'static>,
+    ) -> jni::errors::Result<T> {
+        // The payload's text is not included: like a connector panic's, it
+        // may contain anything. Dropping a payload may itself panic.
+        if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+            std::mem::forget(payload);
+        }
+        if !env.exception_check() {
+            throw(
+                env,
+                ScalardbAnalyticsConnectorErrorKind::Internal,
+                false,
+                "the Java binding panicked",
+                None,
+                None,
+            )?;
+        }
+        Ok(T::default())
+    }
+}
+
+/// Throws a `ConnectorException` through its package-private constructor.
+fn throw(
+    env: &mut Env<'_>,
+    kind: ScalardbAnalyticsConnectorErrorKind,
+    retryable: bool,
+    message: &str,
+    data_source_code: Option<&str>,
+    data_source_message: Option<&str>,
+) -> jni::errors::Result<()> {
+    let message = env.new_string(message)?;
+    let data_source_code = optional_string(env, data_source_code)?;
+    let data_source_message = optional_string(env, data_source_message)?;
+    let exception = env.new_object(
+        jni_str!("com/scalar/db/analytics/connector/ConnectorException"),
+        jni_sig!("(IZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+        &[
+            JValue::Int(kind as i32),
+            JValue::Bool(retryable),
+            JValue::Object(&message),
+            JValue::Object(&data_source_code),
+            JValue::Object(&data_source_message),
+        ],
+    )?;
+    let exception = env.cast_local::<JThrowable>(exception)?;
+    raised(env.throw(exception))
+}
+
+/// Throws a new exception of a Java class with a message.
+fn throw_new(
+    env: &mut Env<'_>,
+    class: &jni::strings::JNIStr,
+    message: &str,
+) -> jni::errors::Result<()> {
+    raised(env.throw_new(class, JNIString::new(message)))
+}
+
+/// Treats the error that a throw reports for the exception it raised as
+/// success: the exception is meant to propagate to Java.
+fn raised(result: jni::errors::Result<()>) -> jni::errors::Result<()> {
+    match result {
+        Ok(()) | Err(jni::errors::Error::JavaException) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Creates a Java string, or null for absent text.
+fn optional_string<'local>(
+    env: &mut Env<'local>,
+    text: Option<&str>,
+) -> jni::errors::Result<JObject<'local>> {
+    Ok(match text {
+        Some(text) => env.new_string(text)?.into(),
+        None => JObject::null(),
+    })
+}
+
+/// Reads C API output text; absent text is `None`.
+fn text(text: ScalardbAnalyticsConnectorString) -> Option<String> {
+    if text.data.is_null() {
+        return None;
+    }
+    // SAFETY: output text points to `length` bytes and lives as long as the
+    // error it belongs to.
+    let bytes = unsafe { slice::from_raw_parts(text.data.cast::<u8>(), text.length) };
+    Some(String::from_utf8_lossy(bytes).into_owned())
+}
