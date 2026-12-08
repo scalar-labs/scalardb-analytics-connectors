@@ -25,4 +25,27 @@ final class NativeMethods {
 
   /** {@code library_shutdown}. */
   static native void libraryShutdown();
+
+  /** {@code static_information}: the JSON document. */
+  static native String staticInformation();
+
+  /**
+   * {@code data_source_open}; returns the handle. Option {@code i} is {@code optionKeys[i]} with
+   * the UTF-8 value {@code optionValues[i]}, which the caller erases afterwards. A timeout of 0
+   * sets no limit.
+   */
+  static native long dataSourceOpen(
+      String connector,
+      String[] optionKeys,
+      byte[][] optionValues,
+      long connectionTimeoutMilliseconds);
+
+  /** {@code data_source_close}, on an open handle with no call running on it. */
+  static native void dataSourceClose(long dataSource);
+
+  /** {@code session_open}; returns the handle. */
+  static native long sessionOpen(long dataSource);
+
+  /** {@code session_close}, on an open handle with no call running on it. */
+  static native void sessionClose(long session);
 }

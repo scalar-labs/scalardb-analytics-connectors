@@ -62,6 +62,35 @@ that `library_version` in the static information matches its own version.
   check `isInitialized()` ("Units and concurrency" in
   [the connector contract](../../docs/connector-contract.md#units-and-concurrency)).
 
+## Data Sources and sessions
+
+```java
+String information = library.staticInformation(); // JSON: Connectors, their options, which are secret
+try (DataSource dataSource =
+        library.openDataSource("postgresql", options, Duration.ofSeconds(30));
+    Session session = dataSource.openSession()) {
+  // requests on the session
+}
+```
+
+- `DataSource` and `Session` are `AutoCloseable`; `close()` closes once and
+  later calls do nothing. A call after `close()` throws
+  `IllegalStateException` in Java, without reaching the library.
+- Following "Units and concurrency" in
+  [the connector contract](../../docs/connector-contract.md#units-and-concurrency),
+  a `DataSource` may be used from several threads at once, and a `Session`
+  from one thread at a time. Each handle runs its calls under the shared side
+  of a read-write lock and its close under the exclusive side, so `close()`
+  from another thread waits for the running calls instead of freeing a handle
+  in use.
+- Close sessions before their Data Source. If the order is wrong, the
+  library keeps it safe: the session still closes, and its calls throw
+  `ConnectorException` of kind `INVALID_STATE`.
+- Option values may be credentials. They appear in no `toString`, exception
+  message or log of the binding: errors name the option, never its value.
+  The binding passes values as UTF-8 bytes and erases its copies after the
+  call; the caller's own `String`s cannot be erased.
+
 Errors from the library are `ConnectorException`s with the contract's error
 kind. Their message is safe to log; the Data Source's message is available
 separately and stays out of `getMessage()` and `toString()`.

@@ -2,7 +2,17 @@ package com.scalar.db.analytics.connector;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CoderResult;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -31,6 +41,10 @@ import java.util.Objects;
  * (see "Units and concurrency" in the connector contract).
  *
  * <p>The methods may be called from several threads at once.
+ *
+ * <p>Connection option values may be credentials. The binding keeps them out of {@code toString},
+ * exception messages and logs, and erases the copies it makes to pass them; the caller's own
+ * strings cannot be erased.
  */
 public final class ConnectorLibrary {
   /** The library loaded through this class, if any. */
@@ -146,6 +160,125 @@ public final class ConnectorLibrary {
    */
   public void shutdown() {
     NativeMethods.libraryShutdown();
+  }
+
+  /**
+   * Returns the library's static information: a JSON document with the library version and, for
+   * each built-in Connector, its connection options and which of them hold secrets ("Static
+   * information" in the connector contract). It is available before initialization.
+   */
+  public String staticInformation() {
+    return NativeMethods.staticInformation();
+  }
+
+  /**
+   * Opens a Data Source of the named Connector, with no limit on the time connecting takes.
+   *
+   * @see #openDataSource(String, Map, Duration)
+   */
+  public DataSource openDataSource(String connector, Map<String, String> options) {
+    return dataSource(connector, options, 0);
+  }
+
+  /**
+   * Opens a Data Source of the named Connector with its connection options.
+   *
+   * <p>The options are validated against the Connector's static information. Option values may be
+   * secrets: they appear in no message, and the copies made to pass them are erased afterwards.
+   *
+   * @param connectionTimeout the limit on connecting while the Data Source and its sessions open,
+   *     rounded up to whole milliseconds
+   * @throws ConnectorException of kind {@link ErrorKind#INVALID_SETTINGS} for an unknown Connector
+   *     or invalid options, naming the option; {@link ErrorKind#INVALID_STATE} if the library is not
+   *     initialized; {@link ErrorKind#INVALID_REQUEST} for text the library cannot receive, such as
+   *     text containing U+0000; or the kind of a Data Source failure
+   * @throws IllegalArgumentException if the connection timeout is not positive
+   */
+  public DataSource openDataSource(
+      String connector, Map<String, String> options, Duration connectionTimeout) {
+    Objects.requireNonNull(connectionTimeout, "connectionTimeout");
+    if (connectionTimeout.isNegative() || connectionTimeout.isZero()) {
+      throw new IllegalArgumentException("the connection timeout must be positive");
+    }
+    return dataSource(connector, options, milliseconds(connectionTimeout));
+  }
+
+  /** Opens a Data Source; a timeout of 0 sets no limit. */
+  private static DataSource dataSource(
+      String connector, Map<String, String> options, long connectionTimeoutMilliseconds) {
+    Objects.requireNonNull(connector, "connector");
+    Objects.requireNonNull(options, "options");
+    String[] keys = new String[options.size()];
+    byte[][] values = new byte[options.size()][];
+    try {
+      int index = 0;
+      for (Map.Entry<String, String> option : options.entrySet()) {
+        String key = Objects.requireNonNull(option.getKey(), "an option key is null");
+        // Messages name the key, never the value.
+        String value =
+            Objects.requireNonNull(option.getValue(), "the value of option `" + key + "` is null");
+        keys[index] = key;
+        values[index] = utf8(value, key);
+        index++;
+      }
+      return new DataSource(
+          connector,
+          NativeMethods.dataSourceOpen(connector, keys, values, connectionTimeoutMilliseconds));
+    } finally {
+      for (byte[] value : values) {
+        if (value != null) {
+          Arrays.fill(value, (byte) 0);
+        }
+      }
+    }
+  }
+
+  /**
+   * Encodes an option value as UTF-8 into an array of its exact length, erasing the buffer used.
+   *
+   * @throws ConnectorException of kind {@link ErrorKind#INVALID_REQUEST} for text that is not
+   *     Unicode, such as an unpaired surrogate, which the library cannot receive
+   */
+  private static byte[] utf8(String value, String key) {
+    CharsetEncoder encoder =
+        StandardCharsets.UTF_8
+            .newEncoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT);
+    // Large enough for any text, so that the buffer never grows and leaves a copy behind.
+    ByteBuffer buffer =
+        ByteBuffer.allocate((int) Math.ceil(encoder.maxBytesPerChar() * (double) value.length()));
+    try {
+      CoderResult result = encoder.encode(CharBuffer.wrap(value), buffer, true);
+      if (!result.isError()) {
+        result = encoder.flush(buffer);
+      }
+      if (result.isError()) {
+        result.throwException();
+      }
+      return Arrays.copyOf(buffer.array(), buffer.position());
+    } catch (CharacterCodingException e) {
+      throw new ConnectorException(
+          ErrorKind.INVALID_REQUEST.code,
+          false,
+          "the value of option `" + key + "` is not Unicode text",
+          null,
+          null);
+    } finally {
+      Arrays.fill(buffer.array(), (byte) 0);
+    }
+  }
+
+  /** Converts a positive duration to whole milliseconds, rounding up and saturating. */
+  static long milliseconds(Duration duration) {
+    try {
+      long milliseconds = duration.toMillis();
+      return duration.equals(Duration.ofMillis(milliseconds))
+          ? milliseconds
+          : Math.addExact(milliseconds, 1);
+    } catch (ArithmeticException e) {
+      return Long.MAX_VALUE;
+    }
   }
 
   @Override
