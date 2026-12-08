@@ -319,6 +319,9 @@
           # The Salesforce CLI, with which the Salesforce connector's org
           # tests prepare their org.
           salesforceCli = pkgs.callPackage ./nix/salesforce-cli.nix { };
+          # Gradle, which builds the Java binding (bindings/java), with the
+          # JDK 11 that the binding targets registered as a Java toolchain.
+          gradle = pkgs.gradle.override { javaToolchains = [ pkgs.jdk11 ]; };
         in
         {
           packages = {
@@ -397,6 +400,7 @@
               pkgs.jq
               pkgs.unzip
               salesforceCli
+              gradle
             ] ++ pkgs.lib.optionals pkgs.stdenv.isDarwin [ pkgs.libiconv ];
           };
 
