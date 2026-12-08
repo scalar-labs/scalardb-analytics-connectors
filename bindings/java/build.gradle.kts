@@ -31,15 +31,31 @@ val repositoryRoot = rootDir.resolve("../..").canonicalFile
 
 // The tests load the libraries built from this checkout, into its own target
 // directory so that a shared CARGO_TARGET_DIR never supplies a stale build.
-val cargoTargetDirectory = repositoryRoot.resolve("target")
+// It is a directory of the tests' own: a cdylib's file name does not depend on
+// its features, so a build of libconnector_api with other features, such as
+// the DuckDB adapter's, would overwrite this one in a shared directory while
+// cargo still counted this build as fresh.
+val cargoTargetDirectory = repositoryRoot.resolve("target/java-binding")
 val connectorLibrary = cargoTargetDirectory.resolve("debug/" + System.mapLibraryName("connector_api"))
 val jniLibrary = cargoTargetDirectory.resolve("debug/" + System.mapLibraryName("connector_api_jni"))
 
-val buildNativeLibraries by tasks.registering(Exec::class) {
-    description = "Builds libconnector_api and libconnector_api_jni for the tests."
+// libconnector_api is built with the SDK's in-memory test Connector, which the
+// tests open Data Sources of; it needs no Data Source of its own. Each library
+// is built by a cargo invocation of its own: with both packages selected,
+// cargo did not apply `--features connector-api/test-connector`.
+val buildConnectorLibrary by tasks.registering(Exec::class) {
+    description = "Builds libconnector_api with the test Connector for the tests."
     workingDir = repositoryRoot
     commandLine(
-        "cargo", "build", "-p", "connector-api", "-p", "connector-api-jni",
+        "cargo", "build", "-p", "connector-api", "--features", "test-connector",
+        "--target-dir", cargoTargetDirectory.path,
+    )
+}
+val buildJniLibrary by tasks.registering(Exec::class) {
+    description = "Builds libconnector_api_jni for the tests."
+    workingDir = repositoryRoot
+    commandLine(
+        "cargo", "build", "-p", "connector-api-jni",
         "--target-dir", cargoTargetDirectory.path,
     )
 }
@@ -66,7 +82,7 @@ val nativePlatform: String = run {
 // in loadBundled(). Assembling every platform's libraries into the published
 // jar is left to publishing.
 val bundleNativeLibraries by tasks.registering(Sync::class) {
-    dependsOn(buildNativeLibraries)
+    dependsOn(buildConnectorLibrary, buildJniLibrary)
     from(connectorLibrary, jniLibrary)
     into(layout.buildDirectory.dir("bundled-libraries/com/scalar/db/analytics/connector/native/$nativePlatform"))
 }
