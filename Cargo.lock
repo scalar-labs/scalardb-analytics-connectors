@@ -566,6 +566,7 @@ dependencies = [
  "jni",
  "libloading",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]

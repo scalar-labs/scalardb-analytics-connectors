@@ -246,7 +246,7 @@ fn optional_string<'local>(
 }
 
 /// Reads C API output text; absent text is `None`.
-fn text(text: ScalardbAnalyticsConnectorString) -> Option<String> {
+pub(crate) fn text(text: ScalardbAnalyticsConnectorString) -> Option<String> {
     if text.data.is_null() {
         return None;
     }

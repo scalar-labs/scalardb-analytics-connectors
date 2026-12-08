@@ -1,16 +1,17 @@
-//! Opening `libconnector_api`, and its initialization and shutdown.
+//! Opening `libconnector_api`, its static information, and its
+//! initialization and shutdown.
 
 use std::{ffi::CString, path::Path, ptr};
 
 use jni::{
     Env, EnvUnowned,
-    objects::{JClass, JString},
+    objects::{JClass, JObject, JString},
 };
 
 use crate::{
-    failure::{Failure, ReturnedError, ThrowConnectorException, api},
+    failure::{self, Failure, ReturnedError, ThrowConnectorException, api},
     ffi::ScalardbAnalyticsConnectorLibrarySettings,
-    loader,
+    handle, loader,
 };
 
 /// `NativeMethods.openConnectorApi(String libraryFile)`: opens the
@@ -27,6 +28,23 @@ pub extern "system" fn Java_com_scalar_db_analytics_connector_NativeMethods_open
     env.with_env(|env| -> Result<(), Failure> {
         let library_file = library_file.try_to_string(env)?;
         Ok(loader::open(Path::new(&library_file))?)
+    })
+    .resolve::<ThrowConnectorException>()
+}
+
+/// `NativeMethods.staticInformation()`: calls `static_information` and
+/// returns the JSON document as a `String`. It is available before
+/// initialization.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_scalar_db_analytics_connector_NativeMethods_staticInformation<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> JObject<'local> {
+    env.with_env(|env| -> Result<JObject<'local>, Failure> {
+        let document = failure::text((api()?.static_information)()).unwrap_or_default();
+        Ok(env.new_string(document)?.into())
     })
     .resolve::<ThrowConnectorException>()
 }
@@ -98,7 +116,5 @@ fn optional_text(
     if text.is_null() {
         return Ok(None);
     }
-    CString::new(text.try_to_string(env)?)
-        .map(Some)
-        .map_err(|_| Failure::InvalidRequest(format!("{name} contains U+0000")))
+    handle::text(env, text, name).map(Some)
 }

@@ -12,10 +12,14 @@
 //! The entry points are the static native methods of the binding's
 //! package-private class `com.scalar.db.analytics.connector.NativeMethods`,
 //! exported under the names the JVM resolves them by. A failed call throws a
-//! Java exception as [`failure`] describes. The C declarations used are
-//! mirrored from the header in [`ffi`].
+//! Java exception as [`failure`] describes. C API handles cross to Java as
+//! [`handle`] describes. The C declarations used are mirrored from the header
+//! in [`ffi`].
 
+mod data_source;
 mod failure;
 mod ffi;
+mod handle;
 mod library;
 mod loader;
+mod session;
