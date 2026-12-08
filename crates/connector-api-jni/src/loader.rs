@@ -33,11 +33,6 @@ struct Opened {
     api: &'static ScalardbAnalyticsConnectorApi,
 }
 
-// SAFETY: the function table is immutable and its functions may be called
-// from any thread; the library handle is only kept open.
-unsafe impl Send for Opened {}
-unsafe impl Sync for Opened {}
-
 static OPENED: OnceLock<Opened> = OnceLock::new();
 
 /// Why the library could not be opened.
@@ -55,9 +50,10 @@ pub(crate) fn open(path: &Path) -> Result<(), OpenError> {
         return Err(OpenError::AlreadyOpen);
     }
     let unusable = |reason: String| OpenError::Unusable(format!("{}: {reason}", path.display()));
-    // SAFETY: the library is libconnector_api, whose initializers have no
-    // preconditions; a file that is not is rejected below before any of its
-    // functions is called.
+    // SAFETY: opening a file runs its initializers, so the caller names a
+    // library file it trusts; libconnector_api's initializers have no
+    // preconditions, and a file that is not libconnector_api is rejected below
+    // before any of its functions is called.
     let library = unsafe { Library::open(Some(path), RTLD_NOW | RTLD_LOCAL) }
         .map_err(|error| unusable(error.to_string()))?;
     // SAFETY: the symbol is declared in the header with this type.
