@@ -114,7 +114,9 @@ final class BundledLibrary {
         try {
           Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE);
         } catch (FileAlreadyExistsException e) {
-          // Another JVM extracted the same content first.
+          // Another JVM extracted the same content first, on a file system where an atomic move
+          // does not replace the target. Where it does, as with rename(2), it replaces that file
+          // with one of the same content, leaving the file another JVM opened unchanged.
         }
       }
       return file;
