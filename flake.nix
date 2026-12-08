@@ -371,6 +371,14 @@
                 name = "ODBC_DRIVER_DIRECTORY";
                 value = "${odbcDriverDirectory}";
               }
+              # The JDK that Gradle runs on. Gradle's wrapper uses its own JDK
+              # only when JAVA_HOME is unset, and a JAVA_HOME inherited from
+              # the machine may name a JDK this Gradle cannot run on, such as
+              # Java 25, whose version its Kotlin DSL compiler cannot parse.
+              {
+                name = "JAVA_HOME";
+                value = "${gradle.jdk}";
+              }
             ]
             # Linux libraries carry no install path, so the ODBC driver
             # manager is found at run time through the search path.
