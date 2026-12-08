@@ -71,6 +71,8 @@ jobs:
           nix develop --command cmake --build target/duckdb-adapter
       - name: Test DuckDB adapter
         run: nix develop --command ctest --test-dir target/duckdb-adapter --output-on-failure
+      - name: Build and test Java binding
+        run: nix develop --command gradle -p bindings/java build --console=plain
       - name: Lint workspace
         run: nix develop --command cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: Check dependency policy
