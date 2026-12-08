@@ -21,6 +21,10 @@
 //! | `unlowerable` | Returns 2 batches; a local filter is replaced by one comparing interval literals |
 //! | anything else | Planning returns unsupported |
 //!
+//! A Data Source opened with the label `fail-open` fails to open with the
+//! Data Source error a `fail` read returns, so that callers can check how
+//! they map an error from opening.
+//!
 //! Every plan reads one non-null 64-bit integer column `value`. A planned read
 //! checks it against the catalog's table `["test", "reads"]`, except that
 //! `check-blocks` checks `["test", "block"]`, whose catalog read blocks.
@@ -186,6 +190,9 @@ impl Access<TestConnector> for TestAccess {
         let Some(OptionValue::Plain(label)) = options.get("label") else {
             unreachable!("the descriptor requires a plain label");
         };
+        if label == "fail-open" {
+            return Err(source_failure());
+        }
         Ok(probe(label))
     }
 
