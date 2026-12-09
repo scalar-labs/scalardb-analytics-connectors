@@ -6,6 +6,9 @@
     "postgresql": {
       "dependencies": ["adbc_driver_postgresql"]
     },
+    "oracle": {
+      "platforms": []
+    },
     "snowflake": {
       "dependencies": ["adbc_driver_snowflake"]
     },

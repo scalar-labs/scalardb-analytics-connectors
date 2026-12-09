@@ -8,10 +8,12 @@ implemented, and the PostgreSQL connector
 ([crates/connectors/postgresql](crates/connectors/postgresql/README.md)), the
 MySQL connector ([crates/connectors/mysql](crates/connectors/mysql/README.md)),
 the Salesforce connector
-([crates/connectors/salesforce](crates/connectors/salesforce/README.md)), and
+([crates/connectors/salesforce](crates/connectors/salesforce/README.md)),
 the SQL Server through ODBC connector
-([crates/connectors/sqlserver-odbc](crates/connectors/sqlserver-odbc/README.md))
-are implemented on them. The Snowflake connector
+([crates/connectors/sqlserver-odbc](crates/connectors/sqlserver-odbc/README.md)),
+and the Oracle connector
+([crates/connectors/oracle](crates/connectors/oracle/README.md)) are
+implemented on them. The Snowflake connector
 ([crates/connectors/snowflake](crates/connectors/snowflake/README.md)) is
 implemented on them too, but has not yet run against a Snowflake account.
 The C API library includes a Connector when it is built with that Connector's
@@ -44,6 +46,8 @@ connector-api -> connector-postgresql -> connector-sql --> connector-sdk -> anal
              |                        +------------------> connector-sdk
              +-> connector-sqlserver-odbc -> connector-sql
              |                         +-> connector-odbc -> connector-sdk
+             +-> connector-oracle -----> connector-sql
+             |                     +-> connector-odbc
              +-> connector-sdk -----------------------------------> analytics-types
 connector-odbc -> connector-sdk
 ```
@@ -66,7 +70,8 @@ the DuckDB adapter's C++ build inputs and DuckDB CLI (DuckDB from its release
 files), unixODBC and the
 PostgreSQL ODBC driver for `connector-odbc` and its tests, the Microsoft ODBC
 Driver 18 for SQL Server for the SQL Server through ODBC connector's tests,
-which is the one unfree package the flake allows, and repository utilities.
+the Oracle Instant Client ODBC driver for the Oracle connector's tests, which
+are the two unfree packages the flake allows, and repository utilities.
 Enter it directly or let direnv load it:
 
 ```sh
@@ -81,9 +86,9 @@ supplies exactly Rust 1.88.0. Run the same checks as CI through the flake. The
 PostgreSQL and MySQL connectors' tests, the library's tests with their
 `postgresql` and `mysql` features, and `connector-odbc`'s tests also need
 Docker, which they use to start a PostgreSQL or MySQL server, and the SQL
-Server through ODBC connector's tests use it to start a SQL Server. The
-Snowflake connector's conformance suite needs a Snowflake account and is
-skipped without one
+Server through ODBC and Oracle connectors' tests use it to start a SQL Server
+or an Oracle Database. The Snowflake connector's conformance suite needs a
+Snowflake account and is skipped without one
 ([Tests](crates/connectors/snowflake/README.md#tests)):
 
 ```sh
