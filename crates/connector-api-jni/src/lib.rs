@@ -16,10 +16,12 @@
 //! [`handle`] describes. The C declarations used are mirrored from the header
 //! in [`ffi`].
 
+mod cancellation;
 mod data_source;
 mod failure;
 mod ffi;
 mod handle;
 mod library;
 mod loader;
+mod metadata;
 mod session;

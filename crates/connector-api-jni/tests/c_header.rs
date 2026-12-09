@@ -26,6 +26,8 @@ fn mirrored_declarations_match_the_header() {
 
     assert!(mirrored.contains_key("ScalardbAnalyticsConnectorApi"));
     assert!(mirrored.contains_key("ScalardbAnalyticsConnectorError"));
+    assert!(mirrored.contains_key("ScalardbAnalyticsConnectorTableMetadataResult"));
+    assert!(mirrored.contains_key("ScalardbAnalyticsConnectorAnalyticsType"));
     for (name, definition) in &mirrored {
         assert_eq!(
             Some(definition),

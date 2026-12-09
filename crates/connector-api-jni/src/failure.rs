@@ -7,6 +7,7 @@
 //! | A call before `libconnector_api` is opened | `ConnectorException` of kind `INVALID_STATE` |
 //! | A `libconnector_api` file that cannot be used | `UnsatisfiedLinkError` |
 //! | A second opening of `libconnector_api` | `IllegalStateException` |
+//! | A C API output outside the header's rules, such as an unknown state | `ConnectorException` of kind `INTERNAL` |
 //! | A JNI call that raised a Java exception | That exception |
 //! | Another JNI failure, or a panic | `ConnectorException` of kind `INTERNAL` |
 //!
@@ -46,6 +47,10 @@ pub(crate) enum Failure {
     NotOpen,
     /// `libconnector_api` could not be opened.
     Open(OpenError),
+    /// A C API output breaks the header's rules, such as a state outside its
+    /// constants, which "Metadata structures" in the connector contract
+    /// calls a newer contract; the message describes it after "returned".
+    Unexpected(String),
     /// A JNI call failed.
     Jni(jni::errors::Error),
 }
@@ -161,6 +166,14 @@ impl<T: Default> ErrorPolicy<T, Failure> for ThrowConnectorException {
                     jni_str!("java/lang/UnsatisfiedLinkError"),
                     &format!("cannot use the connector library {reason}"),
                 )?,
+                Failure::Unexpected(output) => throw(
+                    env,
+                    ScalardbAnalyticsConnectorErrorKind::Internal as i32,
+                    false,
+                    &format!("the connector library returned {output}"),
+                    None,
+                    None,
+                )?,
                 Failure::Jni(error) => throw(
                     env,
                     ScalardbAnalyticsConnectorErrorKind::Internal as i32,
@@ -260,8 +273,8 @@ pub(crate) fn text(text: ScalardbAnalyticsConnectorString) -> Option<String> {
         return None;
     }
     // SAFETY: output text points to `length` bytes and lives as long as what
-    // it belongs to, which the caller holds: an error, or the static
-    // information, which lives for the process.
+    // it belongs to, which the caller holds: an error, a metadata result
+    // tree, or the static information, which lives for the process.
     let bytes = unsafe { slice::from_raw_parts(text.data.cast::<u8>(), text.length) };
     Some(String::from_utf8_lossy(bytes).into_owned())
 }

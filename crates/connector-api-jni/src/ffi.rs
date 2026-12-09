@@ -97,6 +97,270 @@ pub struct ScalardbAnalyticsConnectorError {
     pub diagnostic_count: usize,
 }
 
+// Metadata results. An enumerated field or truth value is an integer type,
+// as in the header: an output value outside its constants means a newer
+// contract, which the reader reports instead of assuming it cannot occur.
+
+/// A truth value in a structure: 0 or 1.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct ScalardbAnalyticsConnectorBool(pub u8);
+
+/// Whether a list entry is an item or a range whose list could not be read.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ScalardbAnalyticsConnectorListedState(pub u32);
+
+impl ScalardbAnalyticsConnectorListedState {
+    pub const ITEM: Self = Self(1);
+    pub const UNREADABLE: Self = Self(2);
+}
+
+/// A sequence of names: a namespace, a table, or a list of column names.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ScalardbAnalyticsConnectorNames {
+    pub names: *const ScalardbAnalyticsConnectorString,
+    pub name_count: usize,
+}
+
+/// One namespace list entry.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorNamespaceEntry {
+    pub state: ScalardbAnalyticsConnectorListedState,
+    pub namespace: ScalardbAnalyticsConnectorNames,
+    pub scope: ScalardbAnalyticsConnectorNames,
+    pub reason: ScalardbAnalyticsConnectorString,
+}
+
+/// The result of a namespace list, freed with `namespace_list_free`.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorNamespaceList {
+    pub entries: *const ScalardbAnalyticsConnectorNamespaceEntry,
+    pub entry_count: usize,
+}
+
+/// The kind of table the source distinguishes; Java reads its value.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct ScalardbAnalyticsConnectorTableKind(pub u32);
+
+/// One table list entry.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorTableEntry {
+    pub state: ScalardbAnalyticsConnectorListedState,
+    pub table: ScalardbAnalyticsConnectorNames,
+    pub kind: ScalardbAnalyticsConnectorTableKind,
+    pub other_kind: ScalardbAnalyticsConnectorString,
+    pub scope: ScalardbAnalyticsConnectorNames,
+    pub reason: ScalardbAnalyticsConnectorString,
+}
+
+/// The result of a table list, freed with `table_list_free`.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorTableList {
+    pub entries: *const ScalardbAnalyticsConnectorTableEntry,
+    pub entry_count: usize,
+}
+
+/// The state of one requested table.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ScalardbAnalyticsConnectorTableRecordState(pub u32);
+
+impl ScalardbAnalyticsConnectorTableRecordState {
+    pub const COMPLETE: Self = Self(1);
+    pub const INCOMPLETE: Self = Self(2);
+    pub const DOES_NOT_EXIST: Self = Self(3);
+    pub const PERMISSION_DENIED: Self = Self(4);
+    pub const NOT_FOUND: Self = Self(5);
+}
+
+/// Whether the connector read an item, could not read it, or never offers it.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ScalardbAnalyticsConnectorReportedState(pub u32);
+
+impl ScalardbAnalyticsConnectorReportedState {
+    pub const VALUE: Self = Self(1);
+    pub const MISSING: Self = Self(2);
+    pub const NOT_OFFERED: Self = Self(3);
+}
+
+/// A reported text item.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorReportedText {
+    pub state: ScalardbAnalyticsConnectorReportedState,
+    pub value: ScalardbAnalyticsConnectorString,
+    pub missing_reason: ScalardbAnalyticsConnectorString,
+}
+
+/// How a column's type was observed.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ScalardbAnalyticsConnectorColumnTypeState(pub u32);
+
+impl ScalardbAnalyticsConnectorColumnTypeState {
+    pub const MAPPED: Self = Self(1);
+    pub const UNSUPPORTED: Self = Self(2);
+    pub const UNREAD: Self = Self(3);
+}
+
+/// The kind of an Analytics type. Only the kinds with parameters are named
+/// here; Java reads the others' values.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ScalardbAnalyticsConnectorAnalyticsTypeKind(pub u32);
+
+impl ScalardbAnalyticsConnectorAnalyticsTypeKind {
+    pub const DECIMAL: Self = Self(8);
+    pub const ARRAY: Self = Self(17);
+    pub const MAP: Self = Self(18);
+    pub const STRUCT: Self = Self(19);
+    pub const ENUM: Self = Self(22);
+}
+
+/// A named, nullable field of a `STRUCT` Analytics type.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorAnalyticsField {
+    pub name: ScalardbAnalyticsConnectorString,
+    pub data_type: *const ScalardbAnalyticsConnectorAnalyticsType,
+    pub nullable: ScalardbAnalyticsConnectorBool,
+}
+
+/// An Analytics type with the parameters of its kind.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorAnalyticsType {
+    pub kind: ScalardbAnalyticsConnectorAnalyticsTypeKind,
+    pub decimal_precision: u8,
+    pub decimal_scale: i8,
+    pub element_type: *const ScalardbAnalyticsConnectorAnalyticsType,
+    pub element_nullable: ScalardbAnalyticsConnectorBool,
+    pub key_type: *const ScalardbAnalyticsConnectorAnalyticsType,
+    pub value_type: *const ScalardbAnalyticsConnectorAnalyticsType,
+    pub value_nullable: ScalardbAnalyticsConnectorBool,
+    pub fields: *const ScalardbAnalyticsConnectorAnalyticsField,
+    pub field_count: usize,
+    pub members: *const ScalardbAnalyticsConnectorString,
+    pub member_count: usize,
+}
+
+/// Why a column's Data Source type has no Analytics type; Java reads its
+/// value.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct ScalardbAnalyticsConnectorUnsupportedReason(pub u32);
+
+/// One column of a table.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorColumn {
+    pub name: ScalardbAnalyticsConnectorString,
+    pub ordinal: u32,
+    pub nullable: ScalardbAnalyticsConnectorBool,
+    pub source_id: ScalardbAnalyticsConnectorReportedText,
+    pub type_state: ScalardbAnalyticsConnectorColumnTypeState,
+    pub data_source_type: ScalardbAnalyticsConnectorString,
+    pub analytics_type: ScalardbAnalyticsConnectorAnalyticsType,
+    pub unsupported_reason: ScalardbAnalyticsConnectorUnsupportedReason,
+    pub unread_reason: ScalardbAnalyticsConnectorString,
+}
+
+/// The kind of a constraint.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ScalardbAnalyticsConnectorConstraintKind(pub u32);
+
+impl ScalardbAnalyticsConnectorConstraintKind {
+    pub const PRIMARY_KEY: Self = Self(1);
+    pub const UNIQUE: Self = Self(2);
+    pub const FOREIGN_KEY: Self = Self(3);
+    pub const CHECK: Self = Self(4);
+}
+
+/// Whether uniqueness comes from a declared constraint or a unique index;
+/// Java reads its value.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct ScalardbAnalyticsConnectorUniqueKind(pub u32);
+
+/// One constraint of a table.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorConstraint {
+    pub name: ScalardbAnalyticsConnectorString,
+    pub enforced: ScalardbAnalyticsConnectorBool,
+    pub kind: ScalardbAnalyticsConnectorConstraintKind,
+    pub columns: ScalardbAnalyticsConnectorNames,
+    pub unique_kind: ScalardbAnalyticsConnectorUniqueKind,
+    pub condition: ScalardbAnalyticsConnectorString,
+    pub referenced_table: ScalardbAnalyticsConnectorNames,
+    pub referenced_columns: ScalardbAnalyticsConnectorNames,
+    pub expression: ScalardbAnalyticsConnectorString,
+}
+
+/// Source-independent metadata for one table that exists.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorTableMetadata {
+    pub table: ScalardbAnalyticsConnectorNames,
+    pub kind: ScalardbAnalyticsConnectorTableKind,
+    pub other_kind: ScalardbAnalyticsConnectorString,
+    pub source_id: ScalardbAnalyticsConnectorReportedText,
+    pub columns: *const ScalardbAnalyticsConnectorColumn,
+    pub column_count: usize,
+    pub columns_may_be_hidden: ScalardbAnalyticsConnectorBool,
+    pub constraints_state: ScalardbAnalyticsConnectorReportedState,
+    pub constraints_missing_reason: ScalardbAnalyticsConnectorString,
+    pub constraints: *const ScalardbAnalyticsConnectorConstraint,
+    pub constraint_count: usize,
+}
+
+/// A JSON document as text.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorJson {
+    pub text: ScalardbAnalyticsConnectorString,
+}
+
+/// A connector's source metadata for one table.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorSourceMetadata {
+    pub connector: ScalardbAnalyticsConnectorString,
+    pub document: ScalardbAnalyticsConnectorJson,
+}
+
+/// The result for one requested table.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorTableRecord {
+    pub state: ScalardbAnalyticsConnectorTableRecordState,
+    pub table: ScalardbAnalyticsConnectorNames,
+    pub table_metadata: *const ScalardbAnalyticsConnectorTableMetadata,
+    pub source_metadata: *const ScalardbAnalyticsConnectorSourceMetadata,
+    pub read_at_microseconds: i64,
+    pub reason: ScalardbAnalyticsConnectorString,
+}
+
+/// A named, versioned component; absent when `name` has a null `data`.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorComponent {
+    pub name: ScalardbAnalyticsConnectorString,
+    pub version: ScalardbAnalyticsConnectorString,
+}
+
+/// How a table metadata request was retrieved.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorRetrieval {
+    pub connector: ScalardbAnalyticsConnectorComponent,
+    pub adbc_driver: ScalardbAnalyticsConnectorComponent,
+    pub library_version: ScalardbAnalyticsConnectorString,
+}
+
+/// The result of a table metadata request, freed with
+/// `table_metadata_result_free`.
+#[repr(C)]
+pub struct ScalardbAnalyticsConnectorTableMetadataResult {
+    pub records: *const ScalardbAnalyticsConnectorTableRecord,
+    pub record_count: usize,
+    pub retrieval: ScalardbAnalyticsConnectorRetrieval,
+}
+
 // Types that are opaque here. They are written out, not generated by a
 // macro, so that cbindgen sees them.
 
@@ -120,16 +384,6 @@ pub struct ScalardbAnalyticsConnectorDiagnostic {
     _private: [u8; 0],
 }
 
-/// `ScalardbAnalyticsConnectorNames`, opaque here.
-pub struct ScalardbAnalyticsConnectorNames {
-    _private: [u8; 0],
-}
-
-/// `ScalardbAnalyticsConnectorNamespaceList`, opaque here.
-pub struct ScalardbAnalyticsConnectorNamespaceList {
-    _private: [u8; 0],
-}
-
 /// `ScalardbAnalyticsConnectorOperation`, opaque here.
 pub struct ScalardbAnalyticsConnectorOperation {
     _private: [u8; 0],
@@ -150,33 +404,13 @@ pub struct ScalardbAnalyticsConnectorSession {
     _private: [u8; 0],
 }
 
-/// `ScalardbAnalyticsConnectorSourceMetadata`, opaque here.
-pub struct ScalardbAnalyticsConnectorSourceMetadata {
-    _private: [u8; 0],
-}
-
 /// `ScalardbAnalyticsConnectorSourceMetadataDifferences`, opaque here.
 pub struct ScalardbAnalyticsConnectorSourceMetadataDifferences {
     _private: [u8; 0],
 }
 
-/// `ScalardbAnalyticsConnectorTableList`, opaque here.
-pub struct ScalardbAnalyticsConnectorTableList {
-    _private: [u8; 0],
-}
-
-/// `ScalardbAnalyticsConnectorTableMetadata`, opaque here.
-pub struct ScalardbAnalyticsConnectorTableMetadata {
-    _private: [u8; 0],
-}
-
 /// `ScalardbAnalyticsConnectorTableMetadataDifferences`, opaque here.
 pub struct ScalardbAnalyticsConnectorTableMetadataDifferences {
-    _private: [u8; 0],
-}
-
-/// `ScalardbAnalyticsConnectorTableMetadataResult`, opaque here.
-pub struct ScalardbAnalyticsConnectorTableMetadataResult {
     _private: [u8; 0],
 }
 
