@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Databricks connector, through the ADBC Driver Foundry Databricks driver,
   which the `osx_arm64`, `linux_amd64`, and `linux_arm64` packages contain.
+- Oracle connector, through ODBC and the Oracle Instant Client ODBC driver,
+  which the user installs.
 
 ## [0.1.0] - 2026-11-24
 

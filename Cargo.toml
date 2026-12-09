@@ -10,6 +10,7 @@ members = [
     "crates/connectors/databricks",
     "crates/connectors/salesforce",
     "crates/connectors/sqlserver-odbc",
+    "crates/connectors/oracle",
     "crates/connectors/salesforce/client",
     "crates/connector-api",
 ]
@@ -43,6 +44,7 @@ connector-mysql = { path = "crates/connectors/mysql" }
 connector-databricks = { path = "crates/connectors/databricks" }
 connector-salesforce = { path = "crates/connectors/salesforce" }
 connector-sqlserver-odbc = { path = "crates/connectors/sqlserver-odbc" }
+connector-oracle = { path = "crates/connectors/oracle" }
 connector-salesforce-client = { path = "crates/connectors/salesforce/client" }
 base64 = "0.22"
 bytes = "1"
