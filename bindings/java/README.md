@@ -91,6 +91,46 @@ try (DataSource dataSource =
   The binding passes values as UTF-8 bytes and erases its copies after the
   call; the caller's own `String`s cannot be erased.
 
+## Metadata
+
+```java
+try (Cancellation cancellation = library.createCancellation()) {
+  List<NamespaceEntry> namespaces =
+      session.listNamespaces(NameFilter.all(), Duration.ofSeconds(30), cancellation);
+  List<TableEntry> tables =
+      session.listTables(NameFilter.of("public"), NameFilter.all(), Duration.ofSeconds(30));
+  TableMetadataResult result =
+      session.readTableMetadata(
+          List.of(List.of("shop", "public", "orders")), Duration.ofSeconds(30), cancellation);
+}
+```
+
+- Each request returns its whole result as Java objects; the JNI library
+  converts the C result and frees it before returning. A failed request
+  throws and returns nothing of what it read
+  ([Requests and results](../../docs/connector-contract.md#requests-and-results)).
+- Each request takes a positive timeout, counted from the call, and may take
+  a `Cancellation`, which any thread cancels; the request then throws
+  `ConnectorException` of kind `TIMEOUT` or `CANCELLATION`. A cancellation is
+  never reset, and may serve requests on several sessions
+  ([Cancellation and timeouts](../../docs/connector-contract.md#cancellation-and-timeouts)).
+- A request holds its session and cancellation open until it returns, so
+  `close()` of either from another thread waits for it: cancel first.
+  `Cancellation.cancel()` never waits for a close, and does nothing once the
+  cancellation is closed.
+- The results model what the C API reports: list entries that are items or
+  unreadable ranges; table records that are complete, incomplete, "does not
+  exist", "permission denied", or "not found"
+  ([Missing information](../../docs/connector-contract.md#missing-information));
+  columns whose type is mapped, unsupported, or unread; every Analytics type
+  with its parameters; constraints; items reported as a value, missing, or
+  not offered; and the source metadata JSON. Each case with its own data is a
+  final subclass of an abstract class with a `Kind`.
+- Reasons for missing or unreadable items, and the source metadata document,
+  may carry Data Source text, so no `toString` prints them.
+- An output value outside the C header's constants, which the contract calls
+  a newer contract, throws `ConnectorException` of kind `INTERNAL`.
+
 Errors from the library are `ConnectorException`s with the contract's error
 kind. Their message is safe to log; the Data Source's message is available
 separately and stays out of `getMessage()` and `toString()`.

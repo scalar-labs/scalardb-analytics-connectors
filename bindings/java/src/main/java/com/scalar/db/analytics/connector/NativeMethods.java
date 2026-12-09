@@ -48,4 +48,32 @@ final class NativeMethods {
 
   /** {@code session_close}, on an open handle with no call running on it. */
   static native void sessionClose(long session);
+
+  /** {@code cancellation_create}; returns the handle. */
+  static native long cancellationCreate();
+
+  /** {@code cancellation_cancel}, on an open handle that is not freed during the call. */
+  static native void cancellationCancel(long cancellation);
+
+  /** {@code cancellation_free}, on an open handle with no request or cancel running with it. */
+  static native void cancellationFree(long cancellation);
+
+  /**
+   * {@code namespace_list}. A null filter matches every name, a cancellation of 0 is none, and a
+   * timeout of 0 sets no limit.
+   */
+  static native NamespaceEntry[] namespaceList(
+      long session, String[] namespaces, long timeoutMilliseconds, long cancellation);
+
+  /** {@code table_list}; as {@link #namespaceList}. */
+  static native TableEntry[] tableList(
+      long session,
+      String[] namespaces,
+      String[] tables,
+      long timeoutMilliseconds,
+      long cancellation);
+
+  /** {@code table_metadata}, for tables given by their names; otherwise as {@link #namespaceList}. */
+  static native TableMetadataResult tableMetadata(
+      long session, String[][] tables, long timeoutMilliseconds, long cancellation);
 }

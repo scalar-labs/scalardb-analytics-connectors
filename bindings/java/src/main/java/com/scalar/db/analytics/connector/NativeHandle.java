@@ -62,6 +62,32 @@ final class NativeHandle {
   }
 
   /**
+   * Runs a native call on the open handle without waiting for a close: unlike {@link #call}, it
+   * does not queue behind a close that waits for other calls, and does nothing if a close is
+   * running or done. For a call such as a cancel, which must reach a running call that a waiting
+   * close is itself waiting for.
+   *
+   * @return whether the call ran
+   */
+  boolean callUnlessClosing(LongConsumer call) {
+    ReentrantReadWriteLock.ReadLock shared = lock.readLock();
+    // tryLock takes the shared side whenever no close holds the exclusive side, even while a close
+    // waits for it; lock() would wait behind that close.
+    if (!shared.tryLock()) {
+      return false;
+    }
+    try {
+      if (closed) {
+        return false;
+      }
+      call.accept(pointer);
+      return true;
+    } finally {
+      shared.unlock();
+    }
+  }
+
+  /**
    * Closes the handle once, after the calls running on it return. Later closes do nothing.
    *
    * @throws IllegalStateException if called from inside a call on this handle, which would wait

@@ -269,6 +269,15 @@ public final class ConnectorLibrary {
     }
   }
 
+  /**
+   * Creates a cancellation for metadata requests, which any thread may cancel.
+   *
+   * @throws ConnectorException if the library cannot create one
+   */
+  public Cancellation createCancellation() {
+    return new Cancellation(NativeMethods.cancellationCreate());
+  }
+
   /** Converts a positive duration to whole milliseconds, rounding up and saturating. */
   static long milliseconds(Duration duration) {
     try {
