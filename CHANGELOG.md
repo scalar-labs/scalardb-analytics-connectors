@@ -11,8 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Databricks connector, through the ADBC Driver Foundry Databricks driver,
   which the `osx_arm64`, `linux_amd64`, and `linux_arm64` packages contain.
+- DynamoDB connector, through the AWS SDK for Rust.
 - Oracle connector, through ODBC and the Oracle Instant Client ODBC driver,
   which the user installs.
+
+### Changed
+
+- The minimum supported Rust version is 1.94.1, which the AWS SDK for Rust
+  requires.
 
 ## [0.1.0] - 2026-11-24
 
