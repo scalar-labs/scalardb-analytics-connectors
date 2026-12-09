@@ -10,6 +10,7 @@ members = [
     "crates/connectors/salesforce",
     "crates/connectors/dynamodb",
     "crates/connectors/sqlserver-odbc",
+    "crates/connectors/oracle",
     "crates/connectors/salesforce/client",
     "crates/connector-api",
 ]
@@ -43,6 +44,7 @@ connector-mysql = { path = "crates/connectors/mysql" }
 connector-salesforce = { path = "crates/connectors/salesforce" }
 connector-dynamodb = { path = "crates/connectors/dynamodb" }
 connector-sqlserver-odbc = { path = "crates/connectors/sqlserver-odbc" }
+connector-oracle = { path = "crates/connectors/oracle" }
 connector-salesforce-client = { path = "crates/connectors/salesforce/client" }
 # The AWS SDK for Rust, which the DynamoDB connector reads through. Each needs
 # its default features off, which would otherwise build aws-lc-sys and spawn

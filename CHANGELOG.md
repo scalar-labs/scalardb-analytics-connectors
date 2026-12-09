@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - DynamoDB connector, through the AWS SDK for Rust.
+- Oracle connector, through ODBC and the Oracle Instant Client ODBC driver,
+  which the user installs.
 
 ### Changed
 
