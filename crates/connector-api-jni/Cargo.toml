@@ -24,3 +24,9 @@ cbindgen.workspace = true
 [lib]
 path = "src/lib.rs"
 crate-type = ["cdylib"]
+
+# A connector library that returns malformed metadata results, which the Java
+# binding's tests load to check how the JNI library rejects them.
+[[example]]
+name = "misbehaving_connector_api"
+crate-type = ["cdylib"]

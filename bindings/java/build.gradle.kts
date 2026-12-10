@@ -38,6 +38,8 @@ val repositoryRoot = rootDir.resolve("../..").canonicalFile
 val cargoTargetDirectory = repositoryRoot.resolve("target/java-binding")
 val connectorLibrary = cargoTargetDirectory.resolve("debug/" + System.mapLibraryName("connector_api"))
 val jniLibrary = cargoTargetDirectory.resolve("debug/" + System.mapLibraryName("connector_api_jni"))
+val misbehavingLibrary =
+    cargoTargetDirectory.resolve("debug/examples/" + System.mapLibraryName("misbehaving_connector_api"))
 
 // libconnector_api is built with the SDK's in-memory test Connector, which the
 // tests open Data Sources of; it needs no Data Source of its own. Each library
@@ -51,11 +53,13 @@ val buildConnectorLibrary by tasks.registering(Exec::class) {
         "--target-dir", cargoTargetDirectory.path,
     )
 }
+// With libconnector_api_jni comes a connector library that returns malformed
+// metadata results, for the tests of how the JNI library rejects them.
 val buildJniLibrary by tasks.registering(Exec::class) {
-    description = "Builds libconnector_api_jni for the tests."
+    description = "Builds libconnector_api_jni and the misbehaving connector library for the tests."
     workingDir = repositoryRoot
     commandLine(
-        "cargo", "build", "-p", "connector-api-jni",
+        "cargo", "build", "-p", "connector-api-jni", "--lib", "--example", "misbehaving_connector_api",
         "--target-dir", cargoTargetDirectory.path,
     )
 }
@@ -99,6 +103,7 @@ tasks.test {
     forkEvery = 1
     systemProperty("connector.library", connectorLibrary.path)
     systemProperty("connector.jniLibrary", jniLibrary.path)
+    systemProperty("connector.misbehavingLibrary", misbehavingLibrary.path)
     systemProperty("connector.bundledLibraries", bundledLibraries.get().asFile.path)
     // Extracted libraries stay in the build directory.
     systemProperty(
