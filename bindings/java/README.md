@@ -145,5 +145,8 @@ The build compiles and tests with the Java 11 toolchain that the development
 shell registers with Gradle. The tests build `libconnector_api` and
 `libconnector_api_jni` into the repository's `target/java-binding`, put both
 on the test classpath where the jar carries them, and open the connector
-library both as a file and as a bundled resource. Each test class runs in a JVM of its own,
+library both as a file and as a bundled resource. They also build a connector
+library that returns malformed metadata results
+(`crates/connector-api-jni/examples/misbehaving_connector_api.rs`), to check
+that the JNI library rejects each one and frees it. Each test class runs in a JVM of its own,
 because loading and initialization are once per process.
