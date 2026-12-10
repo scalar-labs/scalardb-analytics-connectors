@@ -17,7 +17,8 @@ and the Oracle connector
 ([crates/connectors/oracle](crates/connectors/oracle/README.md)) are
 implemented on them. The Databricks connector
 ([crates/connectors/databricks](crates/connectors/databricks/README.md)) is
-implemented on them too, but has not yet run against a Databricks workspace.
+implemented on them too; its conformance suite has passed once against a
+Databricks workspace, which CI does not run.
 The C API library includes a Connector when it is built with that Connector's
 feature, such as `cargo build -p connector-api --features postgresql`. The
 DuckDB adapter attaches Data Sources to DuckDB through that library

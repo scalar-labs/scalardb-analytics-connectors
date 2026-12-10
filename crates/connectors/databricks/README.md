@@ -413,7 +413,9 @@ Only combinations that passed this crate's tests are listed.
 | Databricks | ADBC driver | Platform |
 | --- | --- | --- |
 
-No workspace has been tested.
+None is listed yet: the suite has passed once, by hand, against an Azure
+Databricks workspace ([Known limitations](#known-limitations)), and no
+scheduled job runs it.
 
 ## Tests
 
