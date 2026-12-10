@@ -9,6 +9,7 @@ description = "C API implementation and connector assembly"
 
 [features]
 default = []
+databricks = ["dep:connector-databricks"]
 dynamodb = ["dep:connector-dynamodb"]
 mysql = ["dep:connector-mysql"]
 oracle = ["dep:connector-oracle"]
@@ -25,6 +26,7 @@ analytics-types.workspace = true
 arrow-array = { workspace = true, features = ["ffi"] }
 arrow-schema.workspace = true
 connector-sdk.workspace = true
+connector-databricks = { workspace = true, optional = true }
 connector-dynamodb = { workspace = true, optional = true }
 connector-mysql = { workspace = true, optional = true }
 connector-oracle = { workspace = true, optional = true }

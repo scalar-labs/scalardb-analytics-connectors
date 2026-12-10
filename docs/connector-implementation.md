@@ -514,7 +514,11 @@ The suite checks the following against the fixture's source:
   `invalid state`. Metadata requests are checked only at a source that can
   make them wait; where nothing can, such as MySQL, whose `information_schema`
   is read without locks, no metadata request waits to be stopped, and the
-  connector's README records it.
+  connector's README records it. Releasing a stream partway is checked only
+  at a source that returns rows while its query runs; where a query's rows
+  are available only once it has ended, such as a Databricks SQL warehouse,
+  no source query runs while a stream is read, and the connector's README
+  records it.
 - **Errors.** Each failing request the fixture states returns its kind and
   retry flag. No error the suite receives reveals, in its message, Data
   Source message, or diagnostics, a value of an option the connector's

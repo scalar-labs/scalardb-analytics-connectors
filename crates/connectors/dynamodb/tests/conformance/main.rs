@@ -126,8 +126,8 @@ impl Fixture for DynamoDbFixture {
         ReadPlan::new([NAMESPACE, SLOW], vec![("pk", text(false))]).build()
     }
 
-    fn long_read(&self) -> Plan {
-        ReadPlan::new([NAMESPACE, ENDLESS], vec![("pk", text(false))]).build()
+    fn long_read(&self) -> Option<Plan> {
+        Some(ReadPlan::new([NAMESPACE, ENDLESS], vec![("pk", text(false))]).build())
     }
 
     /// Makes `DescribeTable` of `blocked` wait at the proxy.

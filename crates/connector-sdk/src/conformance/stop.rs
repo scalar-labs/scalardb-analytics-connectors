@@ -61,7 +61,9 @@ fn a_read_timeout_stops_the_source_query<F: Fixture>(probe: &Probe<'_, F>) {
 
 fn releasing_a_stream_partway_stops_the_source_query<F: Fixture>(probe: &Probe<'_, F>) {
     let session = probe.session();
-    let offered = probe.fixture.long_read();
+    let Some(offered) = probe.fixture.long_read() else {
+        return;
+    };
     let operation = start(probe, &session, &offered, None);
     let first = probe
         .observed
