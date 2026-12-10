@@ -1,0 +1,76 @@
+name: Snowflake account
+
+# Runs the Snowflake connector's conformance suite against the Snowflake
+# account that the ScalarDB Analytics enterprise repository's CI uses, with
+# the same names for its settings, so the same values can be stored here. The account is
+# on a free tier, whose quota frequent runs would exceed, so the suite runs
+# weekly and when started by hand, never for a pull request or push. Monday
+# 06:00 UTC keeps it apart from the enterprise repository's run at 00:00 on
+# the same account. The account and user are read from repository variables
+# and the password from a repository secret; until all three are stored, the
+# run is skipped with a notice and succeeds.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Runs share the account's warehouse; a second run waits for the first.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  credentials:
+    # A fork has neither the account nor its credentials.
+    if: github.repository == 'scalar-labs/scalardb-analytics-connectors'
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.check.outputs.present }}
+    steps:
+      - id: check
+        env:
+          ACCOUNT: ${{ vars.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_ACCOUNT }}
+          USERNAME: ${{ vars.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_USERNAME }}
+          PASSWORD: ${{ secrets.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_PASSWORD }}
+        run: |
+          if [ -n "$ACCOUNT" ] && [ -n "$USERNAME" ] && [ -n "$PASSWORD" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Snowflake account test skipped::Store SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_ACCOUNT and SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_USERNAME as repository variables and SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_PASSWORD as a repository secret to run the Snowflake conformance suite."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  conformance:
+    needs: credentials
+    if: needs.credentials.outputs.present == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # As in ci.yml, without incremental state or full debug info.
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # As in ci.yml: the restored Nix store needs more disk than the runner
+      # leaves free.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/.ghcup
+      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31
+      # Restores the development shell that ci.yml's checks job saves on main;
+      # this workflow saves no cache of its own.
+      - uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-checks-${{ hashFiles('flake.nix', 'flake.lock', 'devshell.toml', 'packaging/dependencies.json') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-checks-
+      # The fixture uses the user's default warehouse and role and creates a
+      # database of its own, as the enterprise repository's CI does.
+      - name: Run the Snowflake conformance suite
+        env:
+          SNOWFLAKE_TEST_ACCOUNT: ${{ vars.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_TEST_USER: ${{ vars.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_USERNAME }}
+          SNOWFLAKE_TEST_PASSWORD: ${{ secrets.SCALAR_DB_ANALYTICS_CI_SNOWFLAKE_PASSWORD }}
+        run: nix develop --command cargo test -p connector-snowflake --test conformance -- --nocapture

@@ -15,7 +15,9 @@ the SQL Server through ODBC connector
 ([crates/connectors/sqlserver-odbc](crates/connectors/sqlserver-odbc/README.md)),
 and the Oracle connector
 ([crates/connectors/oracle](crates/connectors/oracle/README.md)) are
-implemented on them.
+implemented on them. The Snowflake connector
+([crates/connectors/snowflake](crates/connectors/snowflake/README.md)) is
+implemented on them too, but has not yet run against a Snowflake account.
 The C API library includes a Connector when it is built with that Connector's
 feature, such as `cargo build -p connector-api --features postgresql`. The
 DuckDB adapter attaches Data Sources to DuckDB through that library
@@ -41,6 +43,7 @@ Dependencies point inward in this order:
 connector-api -> connector-postgresql -> connector-sql --> connector-sdk -> analytics-types
              |                       +-> connector-adbc -> connector-sdk
              +-> connector-mysql ------> connector-sql
+             +-> connector-snowflake --> connector-sql
              +-> connector-salesforce -> connector-salesforce-client
              |                        +------------------> connector-sdk
              +-> connector-dynamodb ---------------------> connector-sdk
@@ -88,7 +91,9 @@ tests with their `postgresql` and `mysql` features, and `connector-odbc`'s tests
 also need Docker, which they use to start a PostgreSQL or MySQL server; the
 SQL Server through ODBC and Oracle connectors' tests use it to start a SQL
 Server or an Oracle Database, and the DynamoDB connector's tests to start
-DynamoDB Local:
+DynamoDB Local. The Snowflake connector's conformance suite needs a Snowflake
+account and is skipped without one
+([Tests](crates/connectors/snowflake/README.md#tests)):
 
 ```sh
 nix develop --command cargo fmt --all -- --check
