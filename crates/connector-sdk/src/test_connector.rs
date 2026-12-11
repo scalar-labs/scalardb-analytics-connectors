@@ -13,6 +13,7 @@
 //! | `values` | Returns a row of a fixed value of each column's type, then a row of nulls; it is checked against the unlisted table `test`, `values`, which has a column of every Analytics type |
 //! | `block` | Blocks the first pull until the read is cancelled |
 //! | `fail` | Fails the first pull with a Data Source error carrying details |
+//! | `fail-after`, `<n>` | Returns `n` batches of one row each, then fails the next pull as `fail` does |
 //! | `break-connection` | Fails the first pull with a broken connection |
 //! | `panic` | Panics in the first pull |
 //! | `check-blocks` | The schema check's catalog read blocks until the read is cancelled |
@@ -221,6 +222,8 @@ pub enum Behavior {
     Values,
     Block,
     Fail,
+    /// One row per batch, as `Batches`, then the error of `Fail`.
+    FailAfter(u32),
     BreakConnection,
     Panic,
 }
@@ -240,6 +243,7 @@ impl PortableQuery for TestQuery {
             Behavior::Values => "values".to_owned(),
             Behavior::Block => "block".to_owned(),
             Behavior::Fail => "fail".to_owned(),
+            Behavior::FailAfter(count) => format!("fail-after {count}"),
             Behavior::BreakConnection => "break-connection".to_owned(),
             Behavior::Panic => "panic".to_owned(),
         };
@@ -254,6 +258,9 @@ impl PortableQuery for TestQuery {
         let behavior = match behavior.split_once(' ') {
             Some(("batches", count)) => Behavior::Batches(count.parse().map_err(|_| invalid())?),
             Some(("rows", count)) => Behavior::Rows(count.parse().map_err(|_| invalid())?),
+            Some(("fail-after", count)) => {
+                Behavior::FailAfter(count.parse().map_err(|_| invalid())?)
+            }
             None if behavior == "values" => Behavior::Values,
             None if behavior == "block" => Behavior::Block,
             None if behavior == "fail" => Behavior::Fail,
@@ -332,6 +339,11 @@ impl Planner<TestConnector> for TestPlanner {
             [name, count] if name == "rows" => {
                 Some(Behavior::Rows(count.parse().map_err(|_| {
                     ConnectorError::new(ErrorKind::InvalidRequest, false, "invalid row count")
+                })?))
+            }
+            [name, count] if name == "fail-after" => {
+                Some(Behavior::FailAfter(count.parse().map_err(|_| {
+                    ConnectorError::new(ErrorKind::InvalidRequest, false, "invalid batch count")
                 })?))
             }
             [.., name] if name == "values" => Some(Behavior::Values),
@@ -704,7 +716,7 @@ impl Stream for TestStream {
             this.probe.sent.fetch_add(1, Ordering::SeqCst);
         }
         match this.behavior {
-            Behavior::Batches(count) if this.produced < count => {
+            Behavior::Batches(count) | Behavior::FailAfter(count) if this.produced < count => {
                 let batch = this.batch(this.produced, 1);
                 this.produced += 1;
                 Poll::Ready(Some(Ok(batch)))
@@ -729,7 +741,7 @@ impl Stream for TestStream {
             }
             Behavior::Batches(_) | Behavior::Rows(_) | Behavior::Values => Poll::Ready(None),
             Behavior::Block => Poll::Ready(Some(Err(this.stop.wait()))),
-            Behavior::Fail => Poll::Ready(Some(Err(source_failure()))),
+            Behavior::Fail | Behavior::FailAfter(_) => Poll::Ready(Some(Err(source_failure()))),
             Behavior::BreakConnection => Poll::Ready(Some(Err(ConnectorError::new(
                 ErrorKind::Connection,
                 true,
