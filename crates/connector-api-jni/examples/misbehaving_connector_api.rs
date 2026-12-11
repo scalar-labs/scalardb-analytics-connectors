@@ -1,5 +1,6 @@
 //! A connector library that breaks the header's rules for metadata results,
-//! for the Java binding's tests (`MisbehavingLibraryTest`).
+//! pushdown results, and reads, for the Java binding's tests
+//! (`MisbehavingLibraryTest`).
 //!
 //! The real library only returns well-formed results, so the JNI library's
 //! checks of a result it cannot convert are reached only through a library
@@ -7,15 +8,22 @@
 //! version of the JNI library, opens Data Sources and sessions that hold
 //! nothing, and answers each metadata request with the malformed result that
 //! the request's first name selects (see [`namespace_list`] and
-//! [`table_metadata`]). The functions the tests do not reach abort.
+//! [`table_metadata`]), each pushdown request with the result its offered
+//! plan's text selects ([`plan_pushdown`]), and each read with what the name
+//! a remote execution was restored from selects ([`read_start`]). The
+//! functions the tests do not reach abort.
 //!
-//! It holds at most one result at a time: a request made while the previous
-//! result is not freed fails with an error saying so, and a free of anything
-//! but that result or null aborts the process. A result's memory is never reclaimed,
-//! which a test process does not need.
+//! It holds at most one result at a time, counting a read's stream and
+//! encoded bytes as results: a request made while the previous result is not
+//! freed fails with an error saying so, and a free of anything but that
+//! result or null aborts the process. Remote executions and operations are
+//! tracked too: closing one that is not open aborts, and the namespace list
+//! `handles` returns how many are open. Memory is never reclaimed, which a
+//! test process does not need.
 
 use std::{
-    ffi::{CString, c_char},
+    collections::BTreeMap,
+    ffi::{CString, c_char, c_int},
     process, ptr, slice,
     sync::{LazyLock, Mutex},
 };
@@ -35,6 +43,10 @@ const HANDLE: *mut u8 = ptr::dangling_mut();
 
 /// The address of the result not yet freed, if any.
 static LIVE: Mutex<Option<usize>> = Mutex::new(None);
+
+/// The open remote executions and operations, by address, with the name that
+/// selects what the functions given them do.
+static HANDLES: Mutex<BTreeMap<usize, String>> = Mutex::new(BTreeMap::new());
 
 static STATIC_INFORMATION: LazyLock<String> = LazyLock::new(|| {
     format!(
@@ -119,6 +131,41 @@ fn free<T>(result: *mut T) {
     *live = None;
 }
 
+/// Opens a remote execution or an operation named `name`.
+fn open_handle<T>(name: &str) -> *mut T {
+    let handle = Box::into_raw(Box::new(0u8));
+    HANDLES
+        .lock()
+        .unwrap()
+        .insert(handle as usize, name.to_owned());
+    handle.cast()
+}
+
+/// Returns the name of an open handle; any other pointer aborts.
+fn handle_name<T>(handle: *const T) -> String {
+    match HANDLES.lock().unwrap().get(&(handle as usize)) {
+        Some(name) => name.clone(),
+        None => process::abort(),
+    }
+}
+
+/// Closes an open handle, or null; any other pointer aborts.
+fn close_handle<T>(handle: *mut T) {
+    if !handle.is_null() && HANDLES.lock().unwrap().remove(&(handle as usize)).is_none() {
+        process::abort();
+    }
+}
+
+/// Reads input bytes as text.
+///
+/// # Safety
+///
+/// `bytes` holds `length` readable bytes.
+unsafe fn bytes_text(bytes: ScalardbAnalyticsConnectorBytes) -> String {
+    // SAFETY: the caller's guarantee.
+    String::from_utf8_lossy(unsafe { slice::from_raw_parts(bytes.data, bytes.length) }).into_owned()
+}
+
 /// The first name of a filter, or of the first requested table.
 ///
 /// # Safety
@@ -154,6 +201,7 @@ fn namespace_item(name: &str) -> ScalardbAnalyticsConnectorNamespaceEntry {
 /// | `late-unknown-state` | Two good entries, then one whose state is 9 |
 /// | `error-and-result` | An error, together with a result |
 /// | `no-result` | Success, but no result |
+/// | `handles` | One entry named by the number of open handles |
 /// | anything else | One good entry |
 unsafe extern "C" fn namespace_list(
     _session: *const ScalardbAnalyticsConnectorSession,
@@ -200,6 +248,7 @@ unsafe extern "C" fn namespace_list(
             },
         ],
         "no-result" => return ptr::null_mut(),
+        "handles" => vec![namespace_item(&HANDLES.lock().unwrap().len().to_string())],
         _ => vec![namespace_item("good")],
     };
     let (entries, entry_count) = items(entries);
@@ -530,6 +579,312 @@ unsafe extern "C" fn error_free(error: *mut ScalardbAnalyticsConnectorError) {
     drop(unsafe { Box::from_raw(error) });
 }
 
+/// A pushdown result: the text of the offered plan, which selects it.
+struct PushdownCase(String);
+
+/// `plan_pushdown`: the offered plan's text selects the result.
+///
+/// | Text | Result |
+/// | --- | --- |
+/// | `planned` | Planned: remote plan `remote`, no local plan |
+/// | `planned-local` | Planned: remote plan `remote`, local plan `local` |
+/// | `no-remote-plan` | Planned, without a remote plan |
+/// | `bad-bytes` | Planned, with a remote plan of 3 bytes at a null pointer |
+/// | `no-remote-execution` | Planned, and its remote execution is null without an error |
+/// | `remote-execution-error` | Planned, and taking its remote execution fails |
+/// | `unsupported` | Unsupported, with a reason |
+/// | `unsupported-no-reason` | Unsupported, without a reason |
+/// | `error-and-result` | An error, together with a result |
+/// | `error-kind-99` | An error of kind 99 |
+/// | `no-result` | Success, but no result |
+unsafe extern "C" fn plan_pushdown(
+    _session: *const ScalardbAnalyticsConnectorSession,
+    offered_plan: ScalardbAnalyticsConnectorBytes,
+    out_result: *mut *mut ScalardbAnalyticsConnectorPushdownResult,
+) -> *mut ScalardbAnalyticsConnectorError {
+    if let Err(error) = start() {
+        return error;
+    }
+    // SAFETY: the caller passes readable bytes.
+    let case = unsafe { bytes_text(offered_plan) };
+    match case.as_str() {
+        "no-result" => return ptr::null_mut(),
+        "error-kind-99" => {
+            let error = error(ScalardbAnalyticsConnectorErrorKind::Internal, "kind 99");
+            // SAFETY: the error was just made; its kind is written as the
+            // `int` it is stored as, with a value the enumeration lacks.
+            unsafe { (&raw mut (*error).kind).cast::<i32>().write(99) };
+            return error;
+        }
+        _ => {}
+    }
+    // SAFETY: the caller passes a writable output.
+    unsafe { *out_result = hand_over(PushdownCase(case.clone())).cast() };
+    if case == "error-and-result" {
+        return error(
+            ScalardbAnalyticsConnectorErrorKind::DataSource,
+            "the misbehaving source failed",
+        );
+    }
+    ptr::null_mut()
+}
+
+/// Returns the case of a live pushdown result.
+///
+/// # Safety
+///
+/// `result` was returned by [`plan_pushdown`] and is not freed.
+unsafe fn pushdown_case<'a>(result: *const ScalardbAnalyticsConnectorPushdownResult) -> &'a str {
+    // SAFETY: the caller's guarantee.
+    unsafe { &(*result.cast::<PushdownCase>()).0 }
+}
+
+unsafe extern "C" fn pushdown_result_is_planned(
+    result: *const ScalardbAnalyticsConnectorPushdownResult,
+) -> bool {
+    // SAFETY: the caller passes a live result.
+    !unsafe { pushdown_case(result) }.starts_with("unsupported")
+}
+
+unsafe extern "C" fn pushdown_result_unsupported_reason(
+    result: *const ScalardbAnalyticsConnectorPushdownResult,
+) -> ScalardbAnalyticsConnectorString {
+    // SAFETY: the caller passes a live result.
+    match unsafe { pushdown_case(result) } {
+        "unsupported" => text("the misbehaving connector cannot plan this"),
+        _ => ABSENT,
+    }
+}
+
+/// Bytes that live for the process.
+fn static_bytes(value: &'static str) -> ScalardbAnalyticsConnectorBytes {
+    ScalardbAnalyticsConnectorBytes {
+        data: value.as_ptr(),
+        length: value.len(),
+    }
+}
+
+const NO_BYTES: ScalardbAnalyticsConnectorBytes = ScalardbAnalyticsConnectorBytes {
+    data: ptr::null(),
+    length: 0,
+};
+
+unsafe extern "C" fn pushdown_result_remote_plan(
+    result: *const ScalardbAnalyticsConnectorPushdownResult,
+) -> ScalardbAnalyticsConnectorBytes {
+    // SAFETY: the caller passes a live result.
+    match unsafe { pushdown_case(result) } {
+        "no-remote-plan" => NO_BYTES,
+        "bad-bytes" => ScalardbAnalyticsConnectorBytes {
+            data: ptr::null(),
+            length: 3,
+        },
+        _ => static_bytes("remote"),
+    }
+}
+
+unsafe extern "C" fn pushdown_result_local_plan(
+    result: *const ScalardbAnalyticsConnectorPushdownResult,
+) -> ScalardbAnalyticsConnectorBytes {
+    // SAFETY: the caller passes a live result.
+    match unsafe { pushdown_case(result) } {
+        "planned-local" => static_bytes("local"),
+        _ => NO_BYTES,
+    }
+}
+
+unsafe extern "C" fn pushdown_result_remote_execution(
+    result: *const ScalardbAnalyticsConnectorPushdownResult,
+    out_remote_execution: *mut *mut ScalardbAnalyticsConnectorRemoteExecution,
+) -> *mut ScalardbAnalyticsConnectorError {
+    // SAFETY: the caller passes a live result.
+    match unsafe { pushdown_case(result) } {
+        "no-remote-execution" => ptr::null_mut(),
+        "remote-execution-error" => error(
+            ScalardbAnalyticsConnectorErrorKind::Resource,
+            "the misbehaving connector has no remote execution",
+        ),
+        _ => {
+            // SAFETY: the caller passes a writable output.
+            unsafe { *out_remote_execution = open_handle("planned") };
+            ptr::null_mut()
+        }
+    }
+}
+
+unsafe extern "C" fn pushdown_result_free(result: *mut ScalardbAnalyticsConnectorPushdownResult) {
+    free(result);
+}
+
+/// `remote_execution_restore`: a remote execution named by the bytes' text,
+/// which selects what [`remote_execution_encode`] and [`read_start`] do.
+unsafe extern "C" fn remote_execution_restore(
+    _session: *const ScalardbAnalyticsConnectorSession,
+    bytes: ScalardbAnalyticsConnectorBytes,
+    out_remote_execution: *mut *mut ScalardbAnalyticsConnectorRemoteExecution,
+) -> *mut ScalardbAnalyticsConnectorError {
+    // SAFETY: the caller passes readable bytes and a writable output.
+    unsafe { *out_remote_execution = open_handle(&bytes_text(bytes)) };
+    ptr::null_mut()
+}
+
+unsafe extern "C" fn remote_execution_free(
+    remote_execution: *mut ScalardbAnalyticsConnectorRemoteExecution,
+) {
+    close_handle(remote_execution);
+}
+
+/// `remote_execution_encode`: the remote execution's name as bytes, except
+/// that `encode-null` succeeds without bytes and `encode-error` fails.
+unsafe extern "C" fn remote_execution_encode(
+    remote_execution: *const ScalardbAnalyticsConnectorRemoteExecution,
+    out_bytes: *mut ScalardbAnalyticsConnectorOwnedBytes,
+) -> *mut ScalardbAnalyticsConnectorError {
+    if let Err(error) = start() {
+        return error;
+    }
+    let name = handle_name(remote_execution);
+    match name.as_str() {
+        "encode-null" => ptr::null_mut(),
+        "encode-error" => error(
+            ScalardbAnalyticsConnectorErrorKind::Resource,
+            "the misbehaving connector cannot encode",
+        ),
+        _ => {
+            let bytes = name.into_bytes().leak();
+            *LIVE.lock().unwrap() = Some(bytes.as_ptr() as usize);
+            // SAFETY: the caller passes a writable output.
+            unsafe {
+                *out_bytes = ScalardbAnalyticsConnectorOwnedBytes {
+                    data: bytes.as_mut_ptr(),
+                    length: bytes.len(),
+                }
+            };
+            ptr::null_mut()
+        }
+    }
+}
+
+unsafe extern "C" fn owned_bytes_free(bytes: ScalardbAnalyticsConnectorOwnedBytes) {
+    free(bytes.data);
+}
+
+/// A stream callback the tests do not reach.
+unsafe extern "C" fn unreached_stream_call(
+    _stream: *mut ArrowArrayStream,
+    _out: *mut ArrowSchema,
+) -> c_int {
+    process::abort()
+}
+
+/// A pull the tests do not reach.
+unsafe extern "C" fn unreached_pull(
+    _stream: *mut ArrowArrayStream,
+    _out: *mut ArrowArray,
+) -> c_int {
+    process::abort()
+}
+
+unsafe extern "C" fn unreached_last_error(_stream: *mut ArrowArrayStream) -> *const c_char {
+    process::abort()
+}
+
+/// Releases a stream: frees its result and marks it released.
+unsafe extern "C" fn release_stream(stream: *mut ArrowArrayStream) {
+    // SAFETY: the caller passes a live stream this library wrote.
+    unsafe {
+        free((*stream).private_data);
+        (*stream).release = None;
+    }
+}
+
+/// Writes a live stream, which counts as the result not yet freed.
+///
+/// # Safety
+///
+/// `out_stream` is writable.
+unsafe fn write_stream(out_stream: *mut ArrowArrayStream) {
+    let private_data = hand_over(0u8).cast();
+    // SAFETY: the caller's guarantee.
+    unsafe {
+        out_stream.write(ArrowArrayStream {
+            get_schema: Some(unreached_stream_call),
+            get_next: Some(unreached_pull),
+            get_last_error: Some(unreached_last_error),
+            release: Some(release_stream),
+            private_data,
+        })
+    };
+}
+
+/// `read_start`: the remote execution's name selects the read.
+///
+/// | Name | Read |
+/// | --- | --- |
+/// | `read-no-operation` | Success with a stream, but no operation |
+/// | `read-no-stream` | Success with an operation, but no stream |
+/// | `read-error-and-stream` | An error, together with a stream |
+/// | `bad-error-kind` | An operation whose error has kind 99, and a stream |
+/// | anything else | An operation without an error, and a stream |
+unsafe extern "C" fn read_start(
+    _session: *const ScalardbAnalyticsConnectorSession,
+    remote_execution: *const ScalardbAnalyticsConnectorRemoteExecution,
+    _timeout_milliseconds: u64,
+    out_operation: *mut *mut ScalardbAnalyticsConnectorOperation,
+    out_stream: *mut ArrowArrayStream,
+) -> *mut ScalardbAnalyticsConnectorError {
+    if let Err(error) = start() {
+        return error;
+    }
+    let name = handle_name(remote_execution);
+    // SAFETY (for each block): the caller passes writable outputs.
+    match name.as_str() {
+        "read-no-operation" => unsafe { write_stream(out_stream) },
+        "read-no-stream" => unsafe { *out_operation = open_handle(&name) },
+        "read-error-and-stream" => {
+            unsafe { write_stream(out_stream) };
+            return error(
+                ScalardbAnalyticsConnectorErrorKind::DataSource,
+                "the misbehaving read failed",
+            );
+        }
+        _ => unsafe {
+            *out_operation = open_handle(&name);
+            write_stream(out_stream);
+        },
+    }
+    ptr::null_mut()
+}
+
+unsafe extern "C" fn operation_cancel(
+    operation: *const ScalardbAnalyticsConnectorOperation,
+) -> *mut ScalardbAnalyticsConnectorError {
+    handle_name(operation);
+    ptr::null_mut()
+}
+
+/// The error of a `bad-error-kind` operation, which lives for the process.
+static BAD_KIND_ERROR: LazyLock<usize> = LazyLock::new(|| {
+    let error = error(ScalardbAnalyticsConnectorErrorKind::Internal, "kind 99");
+    // SAFETY: the error was just made; its kind is written as the `int` it is
+    // stored as, with a value the enumeration lacks.
+    unsafe { (&raw mut (*error).kind).cast::<i32>().write(99) };
+    error as usize
+});
+
+unsafe extern "C" fn operation_error(
+    operation: *const ScalardbAnalyticsConnectorOperation,
+) -> *const ScalardbAnalyticsConnectorError {
+    match handle_name(operation).as_str() {
+        "bad-error-kind" => *BAD_KIND_ERROR as *const _,
+        _ => ptr::null(),
+    }
+}
+
+unsafe extern "C" fn operation_close(operation: *mut ScalardbAnalyticsConnectorOperation) {
+    close_handle(operation);
+}
+
 /// A function the tests do not reach, of the given signature, which aborts.
 macro_rules! unreached {
     (fn($($argument:ty),* $(,)?) $(-> $result:ty)?) => {{
@@ -549,55 +904,17 @@ static API: LazyLock<ScalardbAnalyticsConnectorApi> =
         data_source_close,
         session_open,
         session_close,
-        plan_pushdown: unreached!(
-            fn(
-                *const ScalardbAnalyticsConnectorSession,
-                ScalardbAnalyticsConnectorBytes,
-                *mut *mut ScalardbAnalyticsConnectorPushdownResult,
-            ) -> *mut ScalardbAnalyticsConnectorError
-        ),
-        pushdown_result_is_planned: unreached!(
-            fn(*const ScalardbAnalyticsConnectorPushdownResult) -> bool
-        ),
-        pushdown_result_unsupported_reason: unreached!(
-            fn(*const ScalardbAnalyticsConnectorPushdownResult) -> ScalardbAnalyticsConnectorString
-        ),
-        pushdown_result_remote_plan: unreached!(
-            fn(*const ScalardbAnalyticsConnectorPushdownResult) -> ScalardbAnalyticsConnectorBytes
-        ),
-        pushdown_result_local_plan: unreached!(
-            fn(*const ScalardbAnalyticsConnectorPushdownResult) -> ScalardbAnalyticsConnectorBytes
-        ),
-        pushdown_result_remote_execution: unreached!(
-            fn(
-                *const ScalardbAnalyticsConnectorPushdownResult,
-                *mut *mut ScalardbAnalyticsConnectorRemoteExecution,
-            ) -> *mut ScalardbAnalyticsConnectorError
-        ),
-        pushdown_result_free: unreached!(fn(*mut ScalardbAnalyticsConnectorPushdownResult)),
-        remote_execution_encode: unreached!(
-            fn(
-                *const ScalardbAnalyticsConnectorRemoteExecution,
-                *mut ScalardbAnalyticsConnectorOwnedBytes,
-            ) -> *mut ScalardbAnalyticsConnectorError
-        ),
-        remote_execution_restore: unreached!(
-            fn(
-                *const ScalardbAnalyticsConnectorSession,
-                ScalardbAnalyticsConnectorBytes,
-                *mut *mut ScalardbAnalyticsConnectorRemoteExecution,
-            ) -> *mut ScalardbAnalyticsConnectorError
-        ),
-        remote_execution_free: unreached!(fn(*mut ScalardbAnalyticsConnectorRemoteExecution)),
-        read_start: unreached!(
-            fn(
-                *const ScalardbAnalyticsConnectorSession,
-                *const ScalardbAnalyticsConnectorRemoteExecution,
-                u64,
-                *mut *mut ScalardbAnalyticsConnectorOperation,
-                *mut ArrowArrayStream,
-            ) -> *mut ScalardbAnalyticsConnectorError
-        ),
+        plan_pushdown,
+        pushdown_result_is_planned,
+        pushdown_result_unsupported_reason,
+        pushdown_result_remote_plan,
+        pushdown_result_local_plan,
+        pushdown_result_remote_execution,
+        pushdown_result_free,
+        remote_execution_encode,
+        remote_execution_restore,
+        remote_execution_free,
+        read_start,
         cancellation_create: unreached!(
             fn(
                 *mut *mut ScalardbAnalyticsConnectorCancellation,
@@ -635,17 +952,11 @@ static API: LazyLock<ScalardbAnalyticsConnectorApi> =
         source_metadata_differences_free: unreached!(
             fn(*mut ScalardbAnalyticsConnectorSourceMetadataDifferences)
         ),
-        operation_cancel: unreached!(
-            fn(*const ScalardbAnalyticsConnectorOperation) -> *mut ScalardbAnalyticsConnectorError
-        ),
-        operation_error: unreached!(
-            fn(
-                *const ScalardbAnalyticsConnectorOperation,
-            ) -> *const ScalardbAnalyticsConnectorError
-        ),
-        operation_close: unreached!(fn(*mut ScalardbAnalyticsConnectorOperation)),
+        operation_cancel,
+        operation_error,
+        operation_close,
         error_free,
-        owned_bytes_free: unreached!(fn(ScalardbAnalyticsConnectorOwnedBytes)),
+        owned_bytes_free,
         library_is_initialized,
     });
 
