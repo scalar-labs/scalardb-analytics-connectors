@@ -221,9 +221,10 @@ public final class ConnectorLibrary {
         values[index] = utf8(value, key);
         index++;
       }
-      return new DataSource(
-          connector,
-          NativeMethods.dataSourceOpen(connector, keys, values, connectionTimeoutMilliseconds));
+      return NativeHandle.adopt(
+          NativeMethods.dataSourceOpen(connector, keys, values, connectionTimeoutMilliseconds),
+          dataSource -> new DataSource(connector, dataSource),
+          NativeMethods::dataSourceClose);
     } finally {
       for (byte[] value : values) {
         if (value != null) {
@@ -275,7 +276,8 @@ public final class ConnectorLibrary {
    * @throws ConnectorException if the library cannot create one
    */
   public Cancellation createCancellation() {
-    return new Cancellation(NativeMethods.cancellationCreate());
+    return NativeHandle.adopt(
+        NativeMethods.cancellationCreate(), Cancellation::new, NativeMethods::cancellationFree);
   }
 
   /** Converts a positive duration to whole milliseconds, rounding up and saturating. */

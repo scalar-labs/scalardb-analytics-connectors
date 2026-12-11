@@ -37,7 +37,12 @@ public final class DataSource implements AutoCloseable {
    *     ErrorKind#INVALID_STATE} after the library was shut down
    */
   public Session openSession() {
-    return handle.call(pointer -> new Session(connector, NativeMethods.sessionOpen(pointer)));
+    return handle.call(
+        pointer ->
+            NativeHandle.adopt(
+                NativeMethods.sessionOpen(pointer),
+                session -> new Session(connector, session),
+                NativeMethods::sessionClose));
   }
 
   /**
