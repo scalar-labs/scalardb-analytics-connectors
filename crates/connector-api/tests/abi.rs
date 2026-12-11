@@ -143,6 +143,31 @@ fn a_stream_pulled_after_its_operation_closed_returns_invalid_state() {
 }
 
 #[test]
+fn a_read_can_fail_after_some_batches() {
+    initialize();
+    let (data_source, _probe) = DataSource::open_probed();
+    let session = data_source.session().unwrap();
+    // Carried through encoding, as a read in another process would be.
+    let encoded = session.remote(&["fail-after", "2"]).encode();
+    let remote = session.restore(&encoded).unwrap();
+    let Read {
+        operation,
+        mut stream,
+    } = session.read(&remote, 0).unwrap();
+
+    assert_eq!(stream.pull(), Pull::Batch(1));
+    assert_eq!(stream.pull(), Pull::Batch(1));
+    assert!(operation.error().is_none());
+    assert!(
+        matches!(stream.pull(), Pull::Failed(_, message) if message.contains("the test source failed"))
+    );
+    assert_eq!(
+        operation.error().unwrap().kind,
+        ScalardbAnalyticsConnectorErrorKind::DataSource
+    );
+}
+
+#[test]
 fn a_failed_pull_leaves_the_structured_error_on_the_operation() {
     initialize();
     let (data_source, _probe) = DataSource::open_probed();

@@ -1,0 +1,32 @@
+[package]
+name = "connector-api-jni"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "JNI layer of the Java binding, which calls libconnector_api through its C API"
+
+# The library contains no Connectors or runtime: it opens libconnector_api at
+# run time and calls it only through the C API, as any other caller does.
+[dependencies]
+jni.workspace = true
+libloading = "0.8.9"
+# Reads the library version from the static information document.
+serde_json.workspace = true
+# Erases connection option values, which may be secrets, after passing them.
+zeroize.workspace = true
+
+[dev-dependencies]
+# Checks the C declarations this crate mirrors against the committed header.
+cbindgen.workspace = true
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+# A connector library that returns malformed metadata results, which the Java
+# binding's tests load to check how the JNI library rejects them.
+[[example]]
+name = "misbehaving_connector_api"
+crate-type = ["cdylib"]

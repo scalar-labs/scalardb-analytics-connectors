@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - DynamoDB connector, through the AWS SDK for Rust.
 - Oracle connector, through ODBC and the Oracle Instant Client ODBC driver,
   which the user installs.
+- Java binding of the C API for Java 11 and later, through a JNI library that
+  loads the bundled or a given `libconnector_api`: initialization, Data
+  Sources and sessions, metadata requests, pushdown planning, remote
+  executions encoded for another process, and reads into a caller-allocated
+  Arrow C stream.
 
 ### Changed
 

@@ -379,6 +379,9 @@
           # The Salesforce CLI, with which the Salesforce connector's org
           # tests prepare their org.
           salesforceCli = pkgs.callPackage ./nix/salesforce-cli.nix { };
+          # Gradle, which builds the Java binding (bindings/java), with the
+          # JDK 11 that the binding targets registered as a Java toolchain.
+          gradle = pkgs.gradle.override { javaToolchains = [ pkgs.jdk11 ]; };
         in
         {
           packages = {
@@ -434,6 +437,14 @@
                 name = "ODBC_DRIVER_DIRECTORY";
                 value = "${odbcDriverDirectory}";
               }
+              # The JDK that Gradle runs on. Gradle's wrapper uses its own JDK
+              # only when JAVA_HOME is unset, and a JAVA_HOME inherited from
+              # the machine may name a JDK this Gradle cannot run on, such as
+              # Java 25, whose version its Kotlin DSL compiler cannot parse.
+              {
+                name = "JAVA_HOME";
+                value = "${gradle.jdk}";
+              }
             ]
             # Linux libraries carry no install path, so the ODBC driver
             # manager is found at run time through the search path.
@@ -463,6 +474,7 @@
               pkgs.jq
               pkgs.unzip
               salesforceCli
+              gradle
             ] ++ pkgs.lib.optionals pkgs.stdenv.isDarwin [ pkgs.libiconv ];
           };
 

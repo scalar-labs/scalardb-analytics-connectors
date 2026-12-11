@@ -941,6 +941,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "connector-api-jni"
+version = "0.1.0"
+dependencies = [
+ "cbindgen",
+ "jni",
+ "libloading",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "connector-dynamodb"
 version = "0.1.0"
 dependencies = [
