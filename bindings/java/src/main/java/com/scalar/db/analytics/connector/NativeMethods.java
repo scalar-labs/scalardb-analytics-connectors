@@ -76,4 +76,36 @@ final class NativeMethods {
   /** {@code table_metadata}, for tables given by their names; otherwise as {@link #namespaceList}. */
   static native TableMetadataResult tableMetadata(
       long session, String[][] tables, long timeoutMilliseconds, long cancellation);
+
+  /** {@code plan_pushdown}, converted eagerly; the result is freed before this returns. */
+  static native PushdownResult planPushdown(long session, byte[] offeredPlan);
+
+  /** {@code remote_execution_encode}; the library's copy is freed before this returns. */
+  static native byte[] remoteExecutionEncode(long remoteExecution);
+
+  /** {@code remote_execution_restore}; returns the handle. */
+  static native long remoteExecutionRestore(long session, byte[] encoded);
+
+  /** {@code remote_execution_free}, on an open handle with no call running on it. */
+  static native void remoteExecutionFree(long remoteExecution);
+
+  /**
+   * {@code read_start} into the released {@code ArrowArrayStream} at {@code stream}; returns the
+   * operation handle. On success the stream is the caller's; on failure nothing is left to release,
+   * and a structure that holds a live stream is refused untouched.
+   */
+  static native long readStart(
+      long session, long remoteExecution, long timeoutMilliseconds, long stream);
+
+  /** Releases the {@code ArrowArrayStream} at {@code stream} through its callback if it is live. */
+  static native void streamRelease(long stream);
+
+  /** {@code operation_cancel}, on an open handle that is not closed during the call. */
+  static native void operationCancel(long operation);
+
+  /** {@code operation_error}, copied; null if no pull failed. */
+  static native ConnectorException operationError(long operation);
+
+  /** {@code operation_close}, on an open handle with no call running on it. */
+  static native void operationClose(long operation);
 }

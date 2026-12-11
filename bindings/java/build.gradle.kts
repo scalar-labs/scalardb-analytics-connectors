@@ -21,6 +21,16 @@ dependencies {
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // The tests consume read streams through Arrow Java's C Data interface,
+    // as a caller would, and build offered plans with Substrait's protobuf
+    // classes. The binding itself depends on neither: its API takes the
+    // address of an ArrowArrayStream and plan bytes.
+    testImplementation("org.apache.arrow:arrow-c-data:18.3.0")
+    testRuntimeOnly("org.apache.arrow:arrow-memory-unsafe:18.3.0")
+    testImplementation("io.substrait:protobuf:0.108.0")
+    // Annotations that Arrow Java's classes carry but do not depend on, for
+    // a compilation without warnings.
+    testCompileOnly("org.checkerframework:checker-qual:3.49.2")
 }
 
 tasks.withType<JavaCompile>().configureEach {
@@ -101,6 +111,8 @@ tasks.test {
     // Loading and initializing the library are once per process, so each
     // test class gets a JVM of its own.
     forkEvery = 1
+    // Arrow Java's memory module reads direct buffers' addresses.
+    jvmArgs("--add-opens=java.base/java.nio=ALL-UNNAMED")
     systemProperty("connector.library", connectorLibrary.path)
     systemProperty("connector.jniLibrary", jniLibrary.path)
     systemProperty("connector.misbehavingLibrary", misbehavingLibrary.path)

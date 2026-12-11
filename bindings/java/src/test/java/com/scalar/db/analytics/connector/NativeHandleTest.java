@@ -2,6 +2,7 @@ package com.scalar.db.analytics.connector;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -169,5 +170,28 @@ class NativeHandleTest {
     } catch (InterruptedException e) {
       throw new AssertionError(e);
     }
+  }
+
+  @Test
+  void aHandleWhoseObjectCannotBeMadeIsClosed() {
+    AtomicLong closed = new AtomicLong();
+    IllegalStateException failure = new IllegalStateException("no object");
+    IllegalStateException thrown =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                NativeHandle.adopt(
+                    POINTER,
+                    pointer -> {
+                      throw failure;
+                    },
+                    closed::set));
+    assertSame(failure, thrown);
+    assertEquals(POINTER, closed.get());
+
+    closed.set(0);
+    assertEquals(
+        Long.valueOf(POINTER), NativeHandle.adopt(POINTER, Long::valueOf, closed::set));
+    assertEquals(0, closed.get());
   }
 }

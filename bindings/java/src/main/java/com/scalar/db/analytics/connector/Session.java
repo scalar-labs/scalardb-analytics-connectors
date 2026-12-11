@@ -13,7 +13,16 @@ import java.util.Objects;
  * thread at a time. {@link #close()} may still be called from another thread: it waits for the call
  * running on the session to return, and calls after it throw {@link IllegalStateException}.
  *
- * <p>Close the operations of a session before it.
+ * <p>Close the operations of a session before it: once the session is closed, the library no
+ * longer cancels them ({@link Operation}).
+ *
+ * <p><b>Pushdown planning and reads.</b> {@link #planPushdown} plans one offered Substrait plan,
+ * and {@link #startRead} starts a read of the planned {@link RemoteExecution}, or of one {@link
+ * #restoreRemoteExecution restored} from another process. Both hold the session: while a read's
+ * stream has been neither pulled to its end nor released, planning or starting another read on the
+ * session throws {@link ConnectorException} of kind {@link ErrorKind#INVALID_STATE}, and the read
+ * keeps running ("Units and concurrency" in the connector contract). Plan on another session while
+ * a read is open.
  *
  * <p><b>Metadata requests.</b> {@link #listNamespaces}, {@link #listTables}, and {@link #readTableMetadata} each send one
  * request and return its whole result, converted to Java objects; nothing of the library's result
@@ -176,6 +185,117 @@ public final class Session implements AutoCloseable {
             NativeMethods.tableMetadata(session, names, milliseconds, cancel));
   }
 
+  /**
+   * Plans one pushdown request: one complete offered region as a serialized Substrait {@code Plan}
+   * ("Read request" in the connector contract, and "Building offered plans" in the adapter
+   * conventions). Planning may query the Data Source; the library bounds it with a timeout of its
+   * own, and it cannot be cancelled.
+   *
+   * @return the planned or unsupported result; a planned result's {@link RemoteExecution} is the
+   *     caller's to close
+   * @throws ConnectorException if planning fails, leaving the native plan unchanged: {@link
+   *     ErrorKind#INVALID_REQUEST} for a plan outside the contract, {@link ErrorKind#INVALID_STATE}
+   *     while a read holds the session, or an error from the Data Source, such as {@link
+   *     ErrorKind#TIMEOUT}
+   * @throws IllegalStateException if the session is closed
+   */
+  public PushdownResult planPushdown(byte[] offeredPlan) {
+    Objects.requireNonNull(offeredPlan, "offeredPlan");
+    return handle.call(session -> NativeMethods.planPushdown(session, offeredPlan));
+  }
+
+  /**
+   * Restores a remote execution from the bytes of {@link RemoteExecution#encode()}, such as in a
+   * Query Engine worker that opened its own Data Source and session ("Execution in another
+   * process" in the adapter conventions). Neither the library version nor the Data Source is
+   * checked.
+   *
+   * @throws ConnectorException of kind {@link ErrorKind#INVALID_REQUEST} for bytes that cannot be
+   *     restored
+   * @throws IllegalStateException if the session is closed
+   */
+  public RemoteExecution restoreRemoteExecution(byte[] encoded) {
+    Objects.requireNonNull(encoded, "encoded");
+    return handle.call(
+        session ->
+            NativeHandle.adopt(
+                NativeMethods.remoteExecutionRestore(session, encoded),
+                RemoteExecution::new,
+                NativeMethods::remoteExecutionFree));
+  }
+
+  /**
+   * Starts a read of a remote execution into a caller-allocated {@code ArrowArrayStream}, and
+   * returns its operation. The read is validated now and sent to the Data Source at the stream's
+   * first pull ("Requests and results" in the connector contract). Every batch has the remote
+   * plan's output schema.
+   *
+   * <p>The stream is handed over as follows:
+   *
+   * <ul>
+   *   <li>The caller allocates the Arrow C stream interface's {@code struct ArrowArrayStream},
+   *       released ({@code release} is null), and passes its address; with Arrow Java, that is
+   *       {@code ArrowArrayStream.allocateNew(allocator).memoryAddress()}. The binding uses the
+   *       address only during this call.
+   *   <li>On return, the structure holds the read's stream, which is the caller's: its consumer
+   *       pulls it from one thread at a time and releases it once, which stops the read if it was
+   *       not pulled to its end. With Arrow Java, {@code Data.importArrayStream} moves it into an
+   *       {@code ArrowReader}, which releases it when closed.
+   *   <li>If this method throws, it leaves nothing to release: the structure stays released. A
+   *       structure that holds a live stream is refused and left as it is.
+   * </ul>
+   *
+   * <p>A pull that fails, which Arrow Java reports as an {@code IOException}, ends the stream; the
+   * structured error is {@link Operation#error()}. The read is complete only when the stream ends
+   * without one.
+   *
+   * @param timeout the limit on the read, rounded up to whole milliseconds; it counts from the
+   *     first pull until the stream ends, so a read may be started long before it is pulled; a read
+   *     that exceeds it fails with {@link ErrorKind#TIMEOUT}
+   * @param arrowArrayStreamAddress the address of the caller's released {@code ArrowArrayStream}
+   * @throws ConnectorException if the read cannot start: {@link ErrorKind#INVALID_STATE} while
+   *     another read holds the session or once the session is unusable, {@link
+   *     ErrorKind#INVALID_REQUEST} for a remote execution of another Connector or a structure that
+   *     holds a stream that is not released
+   * @throws IllegalStateException if the session or the remote execution is closed
+   * @throws IllegalArgumentException if the timeout is not positive or the address is 0
+   */
+  public Operation startRead(
+      RemoteExecution remoteExecution, Duration timeout, long arrowArrayStreamAddress) {
+    Objects.requireNonNull(remoteExecution, "remoteExecution");
+    long milliseconds = timeoutMilliseconds(timeout);
+    if (arrowArrayStreamAddress == 0) {
+      throw new IllegalArgumentException("the ArrowArrayStream address is 0");
+    }
+    return handle.call(
+        session ->
+            remoteExecution.run(
+                remote ->
+                    NativeHandle.adopt(
+                        NativeMethods.readStart(
+                            session, remote, milliseconds, arrowArrayStreamAddress),
+                        Operation::new,
+                        operation -> {
+                          // The operation did not reach the caller, so neither may its stream,
+                          // which is released first, as a child of the operation.
+                          NativeMethods.streamRelease(arrowArrayStreamAddress);
+                          NativeMethods.operationClose(operation);
+                        })));
+  }
+
+  /**
+   * Returns a positive request timeout in milliseconds, rounded up. The contract has the caller
+   * specify a timeout per request ("Cancellation and timeouts"), so the C API's 0, no limit, is not
+   * offered.
+   */
+  private static long timeoutMilliseconds(Duration timeout) {
+    Objects.requireNonNull(timeout, "timeout");
+    if (timeout.isNegative() || timeout.isZero()) {
+      throw new IllegalArgumentException("the timeout must be positive");
+    }
+    return ConnectorLibrary.milliseconds(timeout);
+  }
+
   /** A metadata request's native call. */
   @FunctionalInterface
   private interface Request<T> {
@@ -188,16 +308,10 @@ public final class Session implements AutoCloseable {
    */
   private <T> T request(
       Duration timeout, Cancellation cancellation, boolean cancellable, Request<T> request) {
-    Objects.requireNonNull(timeout, "timeout");
+    long milliseconds = timeoutMilliseconds(timeout);
     if (cancellable) {
       Objects.requireNonNull(cancellation, "cancellation");
     }
-    // The contract has the caller specify a timeout per request ("Cancellation and timeouts"), so
-    // the C API's 0, no limit, is not offered.
-    if (timeout.isNegative() || timeout.isZero()) {
-      throw new IllegalArgumentException("the timeout must be positive");
-    }
-    long milliseconds = ConnectorLibrary.milliseconds(timeout);
     return handle.call(
         session ->
             cancellation == null

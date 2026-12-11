@@ -30,6 +30,19 @@ final class NativeHandle {
   private volatile boolean closed;
 
   /**
+   * Wraps a handle that a native call just returned in the Java object that owns it, closing the
+   * handle instead if that object cannot be made, so that it never leaks.
+   */
+  static <T> T adopt(long pointer, LongFunction<T> wrap, LongConsumer close) {
+    try {
+      return wrap.apply(pointer);
+    } catch (Throwable e) {
+      close.accept(pointer);
+      throw e;
+    }
+  }
+
+  /**
    * Takes ownership of an open handle.
    *
    * @param close the C API's close function of the handle
