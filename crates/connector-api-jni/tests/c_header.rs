@@ -21,8 +21,21 @@ fn mirrored_declarations_match_the_header() {
         .generate()
         .unwrap()
         .write(&mut generated);
-    let mirrored = definitions(&String::from_utf8(generated).unwrap());
-    let header = definitions(&fs::read_to_string(crate_dir.join(HEADER)).unwrap());
+    let mut mirrored = definitions(&String::from_utf8(generated).unwrap());
+    let header_source = fs::read_to_string(crate_dir.join(HEADER)).unwrap();
+    let header = definitions(&header_source);
+
+    // The header copies the Arrow stream from the Arrow specification instead
+    // of generating it, so it is written differently: its members are
+    // compared by name and order.
+    let stream = mirrored
+        .remove("ArrowArrayStream")
+        .expect("src/ffi.rs declares the Arrow stream's members");
+    assert_eq!(
+        member_names(&stream),
+        member_names(arrow_stream(&header_source)),
+        "ArrowArrayStream in src/ffi.rs differs from {HEADER}"
+    );
 
     assert!(mirrored.contains_key("ScalardbAnalyticsConnectorApi"));
     assert!(mirrored.contains_key("ScalardbAnalyticsConnectorError"));
@@ -60,4 +73,33 @@ fn definitions(source: &str) -> BTreeMap<String, String> {
         }
     }
     definitions
+}
+
+/// Returns the header's copy of the Arrow stream, `struct ArrowArrayStream`.
+fn arrow_stream(header: &str) -> &str {
+    let start = header
+        .find("struct ArrowArrayStream {")
+        .expect("the header defines the Arrow stream");
+    let end = start + header[start..].find("};").unwrap();
+    &header[start..end]
+}
+
+/// Returns the member names of a C structure definition, in order: the name
+/// of a function pointer `(*name)`, or the last word of another member.
+fn member_names(definition: &str) -> Vec<String> {
+    definition
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|line| line.ends_with(';') && !line.starts_with('}'))
+        .map(|line| match line.find("(*") {
+            Some(start) => line[start + 2..line[start..].find(')').unwrap() + start].to_owned(),
+            None => line
+                .trim_end_matches(';')
+                .rsplit([' ', '*'])
+                .next()
+                .unwrap()
+                .to_owned(),
+        })
+        .collect()
 }

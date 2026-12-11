@@ -49,7 +49,7 @@ use crate::{
         ScalardbAnalyticsConnectorTableRecord,
         ScalardbAnalyticsConnectorTableRecordState as RecordState,
     },
-    handle,
+    handle::{self, Owned},
 };
 
 /// Local references a frame is sized for; a frame grows when it needs more.
@@ -220,33 +220,6 @@ pub extern "system" fn Java_com_scalar_db_analytics_connector_NativeMethods_tabl
         table_metadata_result(env, result.get("table metadata result")?)
     })
     .resolve::<ThrowConnectorException>()
-}
-
-/// A C result tree, freed through its root once, when dropped.
-struct Owned<T> {
-    root: *mut T,
-    free: unsafe extern "C" fn(*mut T),
-}
-
-impl<T> Owned<T> {
-    /// Takes a root the C API returned, or null, which needs no free.
-    fn new(root: *mut T, free: unsafe extern "C" fn(*mut T)) -> Self {
-        Self { root, free }
-    }
-
-    /// Returns the root; `what` names it in the error for a null one.
-    fn get(&self, what: &str) -> Result<&T, Failure> {
-        // SAFETY: a non-null root is a live tree until `self` frees it.
-        unsafe { self.root.as_ref() }.ok_or_else(|| Failure::Unexpected(format!("no {what}")))
-    }
-}
-
-impl<T> Drop for Owned<T> {
-    fn drop(&mut self) {
-        // SAFETY: the root, or null, came from the C API with this free
-        // function, and is freed only here.
-        unsafe { (self.free)(self.root) }
-    }
 }
 
 /// A name filter's text, kept alive for the call it is passed to.

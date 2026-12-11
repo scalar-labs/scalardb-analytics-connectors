@@ -91,21 +91,6 @@ impl ReturnedError {
             Err(Failure::Connector(Self { error, api }))
         }
     }
-
-    fn view(&self) -> &ScalardbAnalyticsConnectorError {
-        // SAFETY: the pointer is a non-null error that the C API returned and
-        // that is freed only when `self` is dropped.
-        unsafe { &*self.error }
-    }
-
-    /// Returns the error's kind as the C enumeration's value. It is read as
-    /// an integer rather than as the Rust enumeration, for which a value this
-    /// library does not declare would be undefined behaviour; Java rejects
-    /// such a value.
-    fn kind(&self) -> i32 {
-        // SAFETY: as in `view`; a C enumeration is stored as an `int`.
-        unsafe { (&raw const (*self.error).kind).cast::<i32>().read() }
-    }
 }
 
 impl Drop for ReturnedError {
@@ -130,15 +115,9 @@ impl<T: Default> ErrorPolicy<T, Failure> for ThrowConnectorException {
         if !env.exception_check() {
             match &failure {
                 Failure::Connector(returned) => {
-                    let error = returned.view();
-                    throw(
-                        env,
-                        returned.kind(),
-                        error.retryable,
-                        &text(error.message).unwrap_or_default(),
-                        text(error.data_source_code).as_deref(),
-                        text(error.data_source_message).as_deref(),
-                    )?;
+                    // SAFETY: the error is live until `returned` is dropped.
+                    let exception = unsafe { connector_exception(env, returned.error) }?;
+                    raised(env.throw(exception))?;
                 }
                 Failure::InvalidRequest(message) => throw(
                     env,
@@ -211,7 +190,34 @@ impl<T: Default> ErrorPolicy<T, Failure> for ThrowConnectorException {
     }
 }
 
-/// Throws a `ConnectorException` through its package-private constructor.
+/// Makes the `ConnectorException` of a C API error, which stays the caller's.
+///
+/// # Safety
+///
+/// `error` points to a live error, such as one a function returned or an
+/// operation's error, and stays live during the call.
+pub(crate) unsafe fn connector_exception<'local>(
+    env: &mut Env<'local>,
+    error: *const ScalardbAnalyticsConnectorError,
+) -> jni::errors::Result<JThrowable<'local>> {
+    // SAFETY: the caller's guarantee.
+    let view = unsafe { &*error };
+    // The kind is read as an integer rather than as the Rust enumeration, for
+    // which a value this library does not declare would be undefined
+    // behaviour; Java rejects such a value. A C enumeration is an `int`.
+    // SAFETY: as above.
+    let kind = unsafe { (&raw const (*error).kind).cast::<i32>().read() };
+    new_connector_exception(
+        env,
+        kind,
+        view.retryable,
+        &text(view.message).unwrap_or_default(),
+        text(view.data_source_code).as_deref(),
+        text(view.data_source_message).as_deref(),
+    )
+}
+
+/// Throws a `ConnectorException`.
 fn throw(
     env: &mut Env<'_>,
     kind: i32,
@@ -220,6 +226,26 @@ fn throw(
     data_source_code: Option<&str>,
     data_source_message: Option<&str>,
 ) -> jni::errors::Result<()> {
+    let exception = new_connector_exception(
+        env,
+        kind,
+        retryable,
+        message,
+        data_source_code,
+        data_source_message,
+    )?;
+    raised(env.throw(exception))
+}
+
+/// Makes a `ConnectorException` through its package-private constructor.
+fn new_connector_exception<'local>(
+    env: &mut Env<'local>,
+    kind: i32,
+    retryable: bool,
+    message: &str,
+    data_source_code: Option<&str>,
+    data_source_message: Option<&str>,
+) -> jni::errors::Result<JThrowable<'local>> {
     let message = env.new_string(message)?;
     let data_source_code = optional_string(env, data_source_code)?;
     let data_source_message = optional_string(env, data_source_message)?;
@@ -234,8 +260,7 @@ fn throw(
             JValue::Object(&data_source_message),
         ],
     )?;
-    let exception = env.cast_local::<JThrowable>(exception)?;
-    raised(env.throw(exception))
+    env.cast_local::<JThrowable>(exception)
 }
 
 /// Throws a new exception of a Java class with a message.
@@ -274,7 +299,8 @@ pub(crate) fn text(text: ScalardbAnalyticsConnectorString) -> Option<String> {
     }
     // SAFETY: output text points to `length` bytes and lives as long as what
     // it belongs to, which the caller holds: an error, a metadata result
-    // tree, or the static information, which lives for the process.
+    // tree, a pushdown result, or the static information, which lives for
+    // the process.
     let bytes = unsafe { slice::from_raw_parts(text.data.cast::<u8>(), text.length) };
     Some(String::from_utf8_lossy(bytes).into_owned())
 }

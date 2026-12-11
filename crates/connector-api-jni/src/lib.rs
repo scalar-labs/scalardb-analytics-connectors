@@ -24,4 +24,6 @@ mod handle;
 mod library;
 mod loader;
 mod metadata;
+mod pushdown;
+mod read;
 mod session;
