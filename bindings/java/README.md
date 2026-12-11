@@ -131,6 +131,73 @@ try (Cancellation cancellation = library.createCancellation()) {
 - An output value outside the C header's constants, which the contract calls
   a newer contract, throws `ConnectorException` of kind `INTERNAL`.
 
+## Pushdown planning and reads
+
+```java
+PushdownResult result = session.planPushdown(offeredPlan); // a serialized Substrait Plan
+if (result.kind() == PushdownResult.Kind.PLANNED) {
+  PushdownResult.Planned planned = (PushdownResult.Planned) result;
+  byte[] remotePlan = planned.remotePlan();
+  Optional<byte[]> localPlan = planned.localPlan(); // absent for a complete pushdown
+  try (RemoteExecution remoteExecution = planned.remoteExecution();
+      ArrowArrayStream stream = ArrowArrayStream.allocateNew(allocator)) { // Arrow Java
+    try (Operation operation =
+            session.startRead(remoteExecution, Duration.ofMinutes(5), stream.memoryAddress());
+        ArrowReader reader = Data.importArrayStream(allocator, stream)) {
+      try {
+        while (reader.loadNextBatch()) {
+          // reader.getVectorSchemaRoot() holds the batch
+        }
+      } catch (IOException e) {
+        ConnectorException error = operation.error().orElseThrow(); // the structured error
+        // ...
+      }
+    } // closes the reader, which releases the stream, then the operation
+  }
+}
+```
+
+- `planPushdown` returns a `Planned` result, with the remote plan, the
+  optional local plan, and the `RemoteExecution`, or an `Unsupported` one with
+  its reason. The library's result is converted and freed before the call
+  returns; only the `RemoteExecution` remains, and the caller closes it when
+  the proposal is rejected or the state that holds it is dropped. Planning
+  has a timeout of the library's own and cannot be cancelled
+  ([Functions](../../docs/connector-contract.md#functions)).
+- A `RemoteExecution` is read on any session of a Data Source of the same
+  Connector. To read it in another process, such as a Query Engine's worker,
+  `encode()` it and `restoreRemoteExecution(bytes)` there on a session of a
+  Data Source that process opened. The bytes contain no credentials and are
+  valid only for the same library version.
+- `startRead` takes the address of a caller-allocated Arrow C stream
+  interface `ArrowArrayStream` in the released state, so the binding depends
+  on no Arrow Java version. When it returns, the structure holds the read's
+  stream, which belongs to the caller and is released once by its consumer;
+  with Arrow Java, `Data.importArrayStream` moves it into an `ArrowReader`,
+  whose `close()` releases it. When it throws, it leaves nothing to release:
+  the structure stays released. A structure that still holds a live stream is
+  refused and left as it is, rather than overwritten.
+- The query is sent at the first pull, and the timeout counts from there.
+  `Operation.cancel()` stops the read from any thread, including a first pull
+  waiting for the Data Source; a read cancelled before its first pull sends
+  nothing. A pull that fails carries only the connector's message; the
+  structured error is `Operation.error()`, until the operation is closed. A
+  read is complete only when its stream ends without an error
+  ([Cancellation and timeouts](../../docs/connector-contract.md#cancellation-and-timeouts),
+  [Incomplete reads](../../docs/connector-contract.md#incomplete-reads)).
+- A session runs one request at a time: while a read's stream has been
+  neither pulled to its end nor released, planning or starting another read
+  on that session throws `INVALID_STATE`, and the read keeps running. Plan on
+  another session while a read is open.
+- Release the stream, then close the operation, then the session. A stream
+  still open when its operation, session, or Data Source is closed stays safe
+  to pull and release, and its next pull fails with `INVALID_STATE`.
+  `Operation.close()` cancels a running read first, so a pull blocked in
+  another thread returns. Once the session is closed, though, the library
+  refuses to cancel its operations, and such a pull ends only at its timeout.
+- The plans hold the request's literals and an unsupported reason may hold
+  Data Source text, so `toString` prints neither.
+
 Errors from the library are `ConnectorException`s with the contract's error
 kind. Their message is safe to log; the Data Source's message is available
 separately and stays out of `getMessage()` and `toString()`.
@@ -146,7 +213,9 @@ shell registers with Gradle. The tests build `libconnector_api` and
 `libconnector_api_jni` into the repository's `target/java-binding`, put both
 on the test classpath where the jar carries them, and open the connector
 library both as a file and as a bundled resource. They also build a connector
-library that returns malformed metadata results
+library that returns malformed metadata results, pushdown results, and reads
 (`crates/connector-api-jni/examples/misbehaving_connector_api.rs`), to check
 that the JNI library rejects each one and frees it. Each test class runs in a JVM of its own,
-because loading and initialization are once per process.
+because loading and initialization are once per process. The tests consume
+read streams through Arrow Java's C Data interface and build offered plans
+with Substrait's Java protobuf classes; both are test dependencies only.
