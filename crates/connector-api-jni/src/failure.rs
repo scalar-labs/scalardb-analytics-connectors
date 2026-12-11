@@ -7,7 +7,7 @@
 //! | A call before `libconnector_api` is opened | `ConnectorException` of kind `INVALID_STATE` |
 //! | A `libconnector_api` file that cannot be used | `UnsatisfiedLinkError` |
 //! | A second opening of `libconnector_api` | `IllegalStateException` |
-//! | A C API output outside the header's rules, such as an unknown state | `ConnectorException` of kind `INTERNAL` |
+//! | A C API output outside the header's rules, such as an unknown state or error kind | `ConnectorException` of kind `INTERNAL` |
 //! | A JNI call that raised a Java exception | That exception |
 //! | Another JNI failure, or a panic | `ConnectorException` of kind `INTERNAL` |
 //!
@@ -204,9 +204,25 @@ pub(crate) unsafe fn connector_exception<'local>(
     let view = unsafe { &*error };
     // The kind is read as an integer rather than as the Rust enumeration, for
     // which a value this library does not declare would be undefined
-    // behaviour; Java rejects such a value. A C enumeration is an `int`.
+    // behaviour. A C enumeration is an `int`.
     // SAFETY: as above.
     let kind = unsafe { (&raw const (*error).kind).cast::<i32>().read() };
+    // The header's kinds are numbered without gaps. Another value is a newer
+    // contract, as for the metadata structures, so the error becomes an
+    // `internal` one; its texts, which belong to an unknown kind, are left out.
+    if !(ScalardbAnalyticsConnectorErrorKind::InvalidSettings as i32
+        ..=ScalardbAnalyticsConnectorErrorKind::Internal as i32)
+        .contains(&kind)
+    {
+        return new_connector_exception(
+            env,
+            ScalardbAnalyticsConnectorErrorKind::Internal as i32,
+            false,
+            &format!("the connector library returned an unknown error kind {kind}"),
+            None,
+            None,
+        );
+    }
     new_connector_exception(
         env,
         kind,
