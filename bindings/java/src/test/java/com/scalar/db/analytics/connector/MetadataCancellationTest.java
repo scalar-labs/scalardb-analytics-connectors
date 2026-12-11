@@ -10,11 +10,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -30,8 +25,6 @@ class MetadataCancellationTest {
       ConnectorLibrary.load(Paths.get(System.getProperty("connector.library")));
   /** Long enough never to end a request that a test stops otherwise. */
   private static final Duration LONG = Duration.ofSeconds(60);
-  /** How long a test waits for a thread to reach a state. */
-  private static final long WAIT_SECONDS = 30;
 
   private static final NameFilter BLOCK = NameFilter.of("block");
 
@@ -204,7 +197,7 @@ class MetadataCancellationTest {
               });
       close.awaitWaiting();
 
-      assertTimeoutPreemptively(Duration.ofSeconds(WAIT_SECONDS), cancellation::cancel);
+      assertTimeoutPreemptively(Duration.ofSeconds(Background.WAIT_SECONDS), cancellation::cancel);
 
       assertEquals(ErrorKind.CANCELLATION, request.failure().kind());
       close.result();
@@ -264,79 +257,6 @@ class MetadataCancellationTest {
       cancels.result();
       for (Background<Integer> requester : requesters) {
         assertTrue(requester.result() > 0);
-      }
-    }
-  }
-
-  /** A call running on a thread of its own, which the test can observe. */
-  private static final class Background<T> {
-    private final CompletableFuture<T> result = new CompletableFuture<>();
-    private final Thread thread;
-
-    Background(Callable<T> call) {
-      thread =
-          new Thread(
-              () -> {
-                try {
-                  result.complete(call.call());
-                } catch (Throwable e) {
-                  result.completeExceptionally(e);
-                }
-              });
-      thread.setDaemon(true);
-      thread.start();
-    }
-
-    /**
-     * Waits until the thread runs the named native method. A request then may not have reached
-     * the library's own cancellation check yet, but a cancellation given before that check stops
-     * the request too, so the outcome is the same.
-     */
-    void awaitNative(String method) {
-      await(
-          () -> {
-            StackTraceElement[] stack = thread.getStackTrace();
-            return stack.length > 0
-                && stack[0].isNativeMethod()
-                && stack[0].getMethodName().equals(method);
-          },
-          "the thread to call " + method);
-    }
-
-    /** Waits until the thread waits, as a close does for the calls running on its handle. */
-    void awaitWaiting() {
-      await(() -> thread.getState() == Thread.State.WAITING, "the thread to wait");
-    }
-
-    private void await(java.util.function.BooleanSupplier condition, String what) {
-      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
-      while (!condition.getAsBoolean()) {
-        assertTrue(!result.isDone(), "the thread ended before " + what + ": " + result);
-        assertTrue(System.nanoTime() < deadline, "timed out waiting for " + what);
-        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
-      }
-    }
-
-    T result() throws Exception {
-      try {
-        return result.get(WAIT_SECONDS, TimeUnit.SECONDS);
-      } catch (ExecutionException e) {
-        if (e.getCause() instanceof Exception) {
-          throw (Exception) e.getCause();
-        }
-        throw e;
-      }
-    }
-
-    ConnectorException failure() throws Exception {
-      try {
-        T value = result.get(WAIT_SECONDS, TimeUnit.SECONDS);
-        throw new AssertionError("the call returned " + value);
-      } catch (ExecutionException e) {
-        if (e.getCause() instanceof ConnectorException) {
-          return (ConnectorException) e.getCause();
-        }
-        throw e;
       }
     }
   }
