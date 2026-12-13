@@ -3,12 +3,13 @@
 //! meaning, and the `Scan` or `Query` that implements the final remote plan.
 //!
 //! The SDK's initial decomposition reads every base column remotely and keeps
-//! the filter and projection local. Two rules then move work remotely: the
-//! partition key's equality with a literal, with at most one comparison of the
-//! sort key, which a `Query` reads as its key condition, leaving every other
-//! conjunct local; and a projection of plain columns once no local filter
-//! remains below it, which the read implements as its projection expression,
-//! or by reading whole items when it selects the `item` column.
+//! the filter, fetch, and projection local. Two rules then move work remotely:
+//! the partition key's equality with a literal, with at most one comparison of
+//! the sort key, which a `Query` reads as its key condition, leaving every
+//! other conjunct local; and a projection of plain columns once no other local
+//! work remains below it, which the read implements as its projection
+//! expression, or by reading whole items when it selects the `item` column.
+//! A fetch stays local.
 //!
 //! No other filter runs remotely: a DynamoDB filter expression is applied
 //! after items are read, so it saves no read capacity, and it treats a
@@ -192,12 +193,22 @@ impl RewriteRule<PlanningFacts> for KeyConditionPushdown {
         let Some(local) = plan.local_plan() else {
             return Ok(plan);
         };
-        let (project, filter) = match local.relation() {
+        let (project, relation) = match local.relation() {
             LogicalRelation::Project {
                 input,
                 expressions,
                 output_mapping,
             } => (Some((expressions, output_mapping)), input.as_ref()),
+            relation => (None, relation),
+        };
+        // A fetch above the filter stays local and keeps counting the rows
+        // both the key condition and the local filter pass.
+        let (fetch, filter) = match relation {
+            LogicalRelation::Fetch {
+                input,
+                offset,
+                count,
+            } => (Some((*offset, *count)), input.as_ref()),
             relation => (None, relation),
         };
         let LogicalRelation::Filter { input, condition } = filter else {
@@ -235,6 +246,13 @@ impl RewriteRule<PlanningFacts> for KeyConditionPushdown {
             local_relation = LogicalRelation::Filter {
                 input: Box::new(local_relation),
                 condition,
+            };
+        }
+        if let Some((offset, count)) = fetch {
+            local_relation = LogicalRelation::Fetch {
+                input: Box::new(local_relation),
+                offset,
+                count,
             };
         }
         if let Some((expressions, output_mapping)) = project {

@@ -73,19 +73,29 @@ impl<D> Translator<'_, D>
 where
     D: SqlDialect,
 {
-    /// Renders the complete query shape so its `SELECT`/`FROM`/`WHERE` order is
+    /// Renders the complete query shape so its `SELECT`/`FROM`/`WHERE`/fetch order is
     /// visible in one place.
     fn render_plan(&self) -> Result<Fragment, TranslationError> {
         let relation = match self.plan.relation() {
             LogicalRelation::Project { input, .. } => input.as_ref(),
             relation => relation,
         };
+        let (relation, fetch) = match relation {
+            LogicalRelation::Fetch {
+                input,
+                offset,
+                count,
+            } => (input.as_ref(), Some((*offset, *count))),
+            relation => (relation, None),
+        };
         let (read, filter) = match relation {
             LogicalRelation::Filter { input, condition } => (input.as_ref(), Some(condition)),
             relation => (relation, None),
         };
         let LogicalRelation::Read { .. } = read else {
-            unreachable!("validated remote plans have the Project? -> Filter? -> Read shape")
+            unreachable!(
+                "validated remote plans have the Project? -> Fetch? -> Filter? -> Read shape"
+            )
         };
 
         let projection = self.plan.output_field_positions();
@@ -101,6 +111,13 @@ where
         if let Some(condition) = filter {
             let predicate = self.render_expression(condition)?;
             parts.extend([Fragment::fixed(WHERE), predicate]);
+        }
+        if let Some((offset, count)) = fetch {
+            let clause =
+                D::fetch_clause(offset, count).ok_or_else(|| TranslationError::Unsupported {
+                    reason: "the dialect has no clause for the fetch".to_owned(),
+                })?;
+            parts.push(Fragment::text(clause));
         }
 
         Ok(Fragment::compose(parts))

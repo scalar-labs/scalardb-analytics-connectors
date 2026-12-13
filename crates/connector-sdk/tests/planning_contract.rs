@@ -8,7 +8,8 @@ use connector_sdk::{
 };
 use std::sync::OnceLock;
 use substrait::proto::{
-    DynamicParameter, DynamicParameterBinding, Expression, FetchRel, Rel, expression, plan_rel, rel,
+    DynamicParameter, DynamicParameterBinding, Expression, FetchRel, Plan, Rel, SortRel,
+    expression, fetch_rel, plan_rel, rel,
 };
 use support::{
     planner::{TestDecision, TestPlanner, request},
@@ -648,7 +649,7 @@ fn rejects_an_unimplemented_offered_relation() {
     let mut plan = requested_plan();
     let original = root_mut(&mut plan).input.take().unwrap();
     root_mut(&mut plan).input = Some(Rel {
-        rel_type: Some(rel::RelType::Fetch(Box::new(FetchRel {
+        rel_type: Some(rel::RelType::Sort(Box::new(SortRel {
             input: Some(Box::new(original)),
             ..Default::default()
         }))),
@@ -657,6 +658,196 @@ fn rejects_an_unimplemented_offered_relation() {
         request(plan).plan(&TestPlanner(TestDecision::Complete)),
         Err(PlanningError::InvalidPlan(RequestError::Undeclared { .. }))
     ));
+}
+
+/// Inserts a `FetchRel` between the requested plan's projection and filter.
+fn with_fetch(
+    offset_mode: Option<fetch_rel::OffsetMode>,
+    count_mode: Option<fetch_rel::CountMode>,
+) -> Plan {
+    let mut plan = requested_plan();
+    let Some(rel::RelType::Project(project)) = root_mut(&mut plan)
+        .input
+        .as_mut()
+        .and_then(|relation| relation.rel_type.as_mut())
+    else {
+        unreachable!();
+    };
+    let filter = project.input.take().unwrap();
+    project.input = Some(Box::new(Rel {
+        rel_type: Some(rel::RelType::Fetch(Box::new(FetchRel {
+            input: Some(filter),
+            offset_mode,
+            count_mode,
+            ..Default::default()
+        }))),
+    }));
+    plan
+}
+
+fn offset(rows: i64) -> Option<fetch_rel::OffsetMode> {
+    Some(fetch_rel::OffsetMode::OffsetExpr(Box::new(i64_literal(
+        rows,
+    ))))
+}
+
+fn count(rows: i64) -> Option<fetch_rel::CountMode> {
+    Some(fetch_rel::CountMode::CountExpr(Box::new(i64_literal(rows))))
+}
+
+/// The offered fetch in the logical plan the Connector receives.
+fn offered_fetch(plan: Plan) -> Result<(u64, Option<u64>), PlanningError> {
+    let observed = std::cell::Cell::new(None);
+    request(plan).plan(&InspectingPlanner(|offered: &LogicalPlan| {
+        let LogicalRelation::Project { input, .. } = offered.relation() else {
+            panic!("expected the offered projection");
+        };
+        let LogicalRelation::Fetch {
+            input,
+            offset,
+            count,
+        } = input.as_ref()
+        else {
+            panic!("expected the offered fetch below the projection");
+        };
+        assert!(matches!(input.as_ref(), LogicalRelation::Filter { .. }));
+        observed.set(Some((*offset, *count)));
+    }))?;
+    Ok(observed
+        .get()
+        .expect("the Connector received the offered plan"))
+}
+
+/// Hands the validated offered plan to a check and plans nothing.
+struct InspectingPlanner<F>(F);
+
+impl<F: Fn(&LogicalPlan)> ConnectorPlanner for InspectingPlanner<F> {
+    type Query = String;
+
+    fn plan(&self, offered_plan: &LogicalPlan) -> Result<PushdownResult<String>, PlanningError> {
+        (self.0)(offered_plan);
+        Ok(PushdownResult::Unsupported {
+            reason: "inspection only".to_owned(),
+        })
+    }
+}
+
+#[test]
+fn accepts_a_fetch_between_the_projection_and_the_filter() {
+    assert_eq!(
+        offered_fetch(with_fetch(offset(5), count(10))).unwrap(),
+        (5, Some(10))
+    );
+}
+
+#[test]
+fn an_unset_fetch_offset_is_zero_and_an_unset_count_returns_every_row() {
+    assert_eq!(
+        offered_fetch(with_fetch(None, count(10))).unwrap(),
+        (0, Some(10))
+    );
+    assert_eq!(
+        offered_fetch(with_fetch(offset(5), None)).unwrap(),
+        (5, None)
+    );
+}
+
+#[test]
+fn rejects_a_fetch_above_the_projection() {
+    let mut plan = requested_plan();
+    let original = root_mut(&mut plan).input.take().unwrap();
+    root_mut(&mut plan).input = Some(Rel {
+        rel_type: Some(rel::RelType::Fetch(Box::new(FetchRel {
+            input: Some(Box::new(original)),
+            count_mode: count(10),
+            ..Default::default()
+        }))),
+    });
+    assert!(matches!(
+        request(plan).plan(&TestPlanner(TestDecision::Complete)),
+        Err(PlanningError::InvalidPlan(RequestError::Undeclared { .. }))
+    ));
+}
+
+#[test]
+fn rejects_a_negative_fetch_offset_or_count() {
+    for plan in [
+        with_fetch(offset(-1), count(10)),
+        with_fetch(offset(0), count(-1)),
+    ] {
+        assert!(matches!(
+            request(plan).plan(&TestPlanner(TestDecision::Complete)),
+            Err(PlanningError::InvalidPlan(
+                RequestError::InvalidRequest { .. }
+            ))
+        ));
+    }
+}
+
+#[test]
+#[allow(deprecated)]
+fn rejects_deprecated_or_non_literal_fetch_rows() {
+    let non_literal = || Box::new(column(0));
+    for plan in [
+        with_fetch(Some(fetch_rel::OffsetMode::Offset(5)), count(10)),
+        with_fetch(offset(0), Some(fetch_rel::CountMode::Count(10))),
+        with_fetch(
+            Some(fetch_rel::OffsetMode::OffsetExpr(non_literal())),
+            count(10),
+        ),
+        with_fetch(
+            offset(0),
+            Some(fetch_rel::CountMode::CountExpr(non_literal())),
+        ),
+    ] {
+        assert!(matches!(
+            request(plan).plan(&TestPlanner(TestDecision::Complete)),
+            Err(PlanningError::InvalidPlan(RequestError::Undeclared { .. }))
+        ));
+    }
+}
+
+#[test]
+fn initial_query_plan_keeps_the_fetch_local_with_its_rows() {
+    let result = request(with_fetch(offset(5), count(10)))
+        .plan(&InitialPlanPlanner)
+        .unwrap();
+    let PushdownResult::Planned { pushdown } = result else {
+        panic!("expected planned pushdown");
+    };
+    assert!(matches!(
+        root_input(&pushdown.remote_plan),
+        Some(rel::RelType::Read(_))
+    ));
+    let local = pushdown.local_plan.as_ref().expect("local plan");
+    let Some(rel::RelType::Project(project)) = root_input(local) else {
+        panic!("expected local project");
+    };
+    let Some(rel::RelType::Fetch(fetch)) = project
+        .input
+        .as_ref()
+        .and_then(|input| input.rel_type.as_ref())
+    else {
+        panic!("expected local fetch");
+    };
+    assert_eq!(fetch.offset_mode, offset(5));
+    assert_eq!(fetch.count_mode, count(10));
+    assert!(matches!(
+        fetch
+            .input
+            .as_ref()
+            .and_then(|input| input.rel_type.as_ref()),
+        Some(rel::RelType::Filter(_))
+    ));
+}
+
+fn root_input(plan: &Plan) -> Option<&rel::RelType> {
+    let Some(plan_rel::RelType::Root(root)) = plan.relations[0].rel_type.as_ref() else {
+        panic!("expected a root relation");
+    };
+    root.input
+        .as_ref()
+        .and_then(|input| input.rel_type.as_ref())
 }
 
 fn complete_result(

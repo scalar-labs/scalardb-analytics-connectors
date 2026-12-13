@@ -182,6 +182,33 @@ fn one_sort_key_comparison_joins_the_key_condition_and_the_rest_stays_local() {
 }
 
 #[test]
+fn a_key_condition_below_a_fetch_queries_and_the_fetch_stays_local() {
+    let mock = orders_mock();
+    let session = session(&mock);
+    let plan = ReadPlan::new(
+        [NAMESPACE, "orders"],
+        vec![
+            ("pk", text(false)),
+            ("sk", binary(false)),
+            ("item", logical("json", "{}", false)),
+        ],
+    )
+    .filter(call("equal", vec![column(0), string("a")]))
+    .fetch(0, Some(1))
+    .project(vec![(0, "pk")])
+    .build()
+    .encode_to_vec();
+    let (local_work, _) = read(&session, &plan);
+    assert!(local_work);
+    assert!(mock.bodies("Scan").is_empty());
+    let queries = mock.bodies("Query");
+    let [query] = queries.as_slice() else {
+        panic!("{queries:?}");
+    };
+    assert_eq!(query["KeyConditionExpression"], "#k0 = :k0");
+}
+
+#[test]
 fn filters_a_key_condition_cannot_evaluate_scan_and_stay_local() {
     let cases = [
         // A sort key comparison without the partition key.

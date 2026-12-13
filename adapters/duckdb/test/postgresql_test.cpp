@@ -154,6 +154,37 @@ TEST_CASE("a filter pushed to PostgreSQL and a filter kept local apply together"
 	CHECK(database.Rows(query) == std::vector<std::vector<std::string>> {{"2"}});
 }
 
+TEST_CASE("a LIMIT runs in PostgreSQL once its filters do") {
+	Database database;
+	AttachPostgreSQL(database);
+	// PostgreSQL returns some rows of those the filter keeps; which ones the
+	// query leaves unspecified.
+	auto query = std::string("SELECT id FROM ") + ITEMS + " WHERE id >= 2 LIMIT 1";
+	auto plan = database.Explain(query);
+	CHECK(plan.find("LIMIT") == std::string::npos);
+	CHECK_THAT(plan, ContainsSubstring("Local Plan: no"));
+	CHECK(database.Rows("SELECT count(*), min(id) >= 2 FROM (" + query + ")") ==
+	      std::vector<std::vector<std::string>> {{"1", "true"}});
+
+	auto offset = std::string("SELECT id FROM ") + ITEMS + " LIMIT 5 OFFSET 2";
+	CHECK_THAT(database.Explain(offset), ContainsSubstring("Local Plan: no"));
+	CHECK(database.Rows("SELECT count(*) FROM (" + offset + ")") == std::vector<std::vector<std::string>> {{"1"}});
+}
+
+TEST_CASE("a LIMIT above a filter kept local runs in the local plan") {
+	Database database;
+	AttachPostgreSQL(database);
+	// The floating-point filter stays local, so the LIMIT counts the rows it
+	// passes: it cannot run in PostgreSQL.
+	auto query = std::string("SELECT id FROM ") + ITEMS + " WHERE price > 2.0 LIMIT 1";
+	auto plan = database.Explain(query);
+	CHECK(plan.find("LIMIT") == std::string::npos);
+	CHECK_THAT(plan, ContainsSubstring("Local Filter: yes"));
+	CHECK_THAT(plan, ContainsSubstring("Local Fetch: yes"));
+	CHECK(database.Rows("SELECT count(*), min(id) >= 2 FROM (" + query + ")") ==
+	      std::vector<std::vector<std::string>> {{"1", "true"}});
+}
+
 TEST_CASE("a table without a column of an Analytics type cannot be read") {
 	Database database;
 	AttachPostgreSQL(database);

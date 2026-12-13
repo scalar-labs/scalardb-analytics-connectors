@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - DynamoDB connector, through the AWS SDK for Rust.
 - Oracle connector, through ODBC and the Oracle Instant Client ODBC driver,
   which the user installs.
+- LIMIT and OFFSET pushdown: the connector contract accepts a fetch in a read
+  request, the DuckDB extension offers a query's LIMIT with its scan, and the
+  PostgreSQL connector runs it in PostgreSQL once the query's filters run
+  there.
 
 ### Changed
 

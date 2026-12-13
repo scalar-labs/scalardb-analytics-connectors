@@ -200,6 +200,25 @@ pushdown_complex_filter(filters)
   neither:   nothing changes; the scan fails at execution with the reasons
 ```
 
+DuckDB does not hand a LIMIT to a table function. After DuckDB's optimizers
+have run, the adapter's optimizer extension looks for each LIMIT with a
+constant limit and offset whose input is an adopted scan, through projections
+only. A filter DuckDB kept between them would change which rows the LIMIT
+counts, so such a LIMIT stays in DuckDB. So does a LIMIT above one the scan
+already covers, because a request carries one fetch. For each LIMIT it finds, the adapter
+offers the adopted region again with the LIMIT as a `FetchRel`. When the new
+result is adoptable, it replaces the scan's result, and the LIMIT is removed
+from DuckDB's plan in the same step; otherwise the earlier result and the
+LIMIT stay.
+
+```text
+optimizer extension, after DuckDB's optimizers
+  LIMIT -> PROJECTION* -> adopted scan
+    request: the adopted region with FetchRel(offset, count) below ProjectRel
+      adoptable: replace the scan's result and remove the LIMIT
+      otherwise: nothing changes
+```
+
 A result is adoptable when the remote output is the shape the adapter reads
 and its local plan lowers to DuckDB expressions that produce the requested
 columns. Adoption changes the scan's bind data and DuckDB's filter list
@@ -211,10 +230,12 @@ disabled, plans the read of its columns alone when it starts.
 
 Execution starts a read of the adopted remote execution, checks the stream's
 Arrow schema against the planned remote output, converts batches with DuckDB's
-Arrow reader, and evaluates the local filter and projection in the scan.
+Arrow reader, and evaluates the local filter, fetch, and projection in the
+scan. A local fetch counts the rows the local filter passes and ends the read
+once it has every row it returns.
 
-Joins, aggregation, and other regions need a DuckDB optimizer extension and
-are not offered.
+Joins, aggregation, ORDER BY, and other regions need more than the LIMIT
+optimizer extension and are not offered.
 
 ## Type mapping
 
@@ -321,6 +342,7 @@ items of [Integration tests](../../docs/adapter-implementation.md#integration-te
 | Complete pushdown; partial pushdown with intermediate columns | PostgreSQL cases, including one query with a filter pushed to PostgreSQL and a filter kept local, and the end-to-end test through the loadable extension |
 | Unlowerable local plan, then another request adopted; unsupported results and errors; the DuckDB rollback case | Test Connector cases |
 | Fully-local fallback; read, projection, and filter offered as one region; execution of the adopted remote execution | Test Connector cases, over rows that each filter tells apart. Execution covers one batch larger than DuckDB's vector size, a value of every Analytics type with its mapped type, a scan the optimizer never offers, and a later callback. The local plan runs inside the scan over its one remote stream, so no case can observe a second read |
+| A LIMIT offered with its scan's region | Test Connector cases for a fetch the Connector keeps local, including a window across DuckDB's vectors and a LIMIT that stays above a filter DuckDB keeps, and a LIMIT above another LIMIT; PostgreSQL cases for a fetch that runs remotely and one that stays local above a local filter; and the end-to-end test |
 | Every offered plan passes validation | A test Connector case over a table of every Analytics type kind, one condition per query on each comparable one, each stating whether it is offered |
 | Connector-introduced expressions | Not covered: no Connector produces a local expression beyond the offered filter and column selections yet |
 | The first scan initializes the exact base `ReadRel` before later attempts | Not applicable: a scan makes its attempts in one callback, each from the base `ReadRel` built from the table metadata |

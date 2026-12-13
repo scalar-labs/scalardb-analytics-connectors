@@ -1,7 +1,11 @@
 //! Validation of the accepted Substrait plan shapes.
 
 use analytics_types::AnalyticsSchema;
-use substrait::proto::{Plan, ProjectRel, ReadRel, RelRoot, plan_rel, read_rel, rel, rel_common};
+use substrait::proto::{
+    Expression, FetchRel, Plan, ProjectRel, ReadRel, RelRoot,
+    expression::{RexType, literal::LiteralType},
+    fetch_rel, plan_rel, read_rel, rel, rel_common,
+};
 
 use super::{
     LogicalExpression, LogicalPlan, LogicalRelation, TableBinding,
@@ -27,8 +31,9 @@ struct ValidatedRelation {
 /// ```text
 /// plan boundary
 /// `-- projection pushdown shape: ProjectRel?
-///     `-- filter pushdown shape: FilterRel?
-///         `-- read shape: ReadRel
+///     `-- fetch pushdown shape: FetchRel?
+///         `-- filter pushdown shape: FilterRel?
+///             `-- read shape: ReadRel
 /// ```
 ///
 /// Each operation validates its own relation fields and schema effect. This
@@ -70,13 +75,13 @@ fn validate_projection_pushdown(
     extensions: &PlanExtensions,
 ) -> Result<ValidatedRelation, RequestError> {
     let Some(rel::RelType::Project(project)) = relation.rel_type.as_ref() else {
-        return validate_filter_pushdown(relation, extensions);
+        return validate_fetch_pushdown(relation, extensions);
     };
     let input = project
         .input
         .as_deref()
         .ok_or_else(|| RequestError::invalid("the offered ProjectRel has no input"))?;
-    let input = validate_filter_pushdown(input, extensions)?;
+    let input = validate_fetch_pushdown(input, extensions)?;
     let (output_schema, output_mapping) = validate_project_schema(project, &input.output_schema)?;
     let expressions = project
         .expressions
@@ -94,6 +99,81 @@ fn validate_projection_pushdown(
         },
         output_schema,
     })
+}
+
+/// Validates the optional `FetchRel` that requests fetch pushdown.
+///
+/// A fetch preserves the schema produced by the next stage. Its offset and
+/// count are non-negative `i64` literals; an unset offset is zero and an
+/// unset count returns every row.
+fn validate_fetch_pushdown(
+    relation: &substrait::proto::Rel,
+    extensions: &PlanExtensions,
+) -> Result<ValidatedRelation, RequestError> {
+    let Some(rel::RelType::Fetch(fetch)) = relation.rel_type.as_ref() else {
+        return validate_filter_pushdown(relation, extensions);
+    };
+    let (offset, count) = validate_fetch_rows(fetch)?;
+    let input = fetch
+        .input
+        .as_deref()
+        .ok_or_else(|| RequestError::invalid("the offered FetchRel has no input"))?;
+    let input = validate_filter_pushdown(input, extensions)?;
+    Ok(ValidatedRelation {
+        relation: LogicalRelation::Fetch {
+            input: Box::new(input.relation),
+            offset,
+            count,
+        },
+        output_schema: input.output_schema,
+    })
+}
+
+/// Validates the fetch metadata and reads its offset and optional count.
+fn validate_fetch_rows(fetch: &FetchRel) -> Result<(u64, Option<u64>), RequestError> {
+    if fetch.common.is_some() || fetch.advanced_extension.is_some() {
+        return Err(RequestError::undeclared(
+            "offered FetchRel common and advanced fields are not accepted",
+        ));
+    }
+    let offset = match fetch.offset_mode.as_ref() {
+        None => 0,
+        Some(fetch_rel::OffsetMode::OffsetExpr(offset)) => fetch_row_count(offset, "offset")?,
+        #[allow(deprecated)]
+        Some(fetch_rel::OffsetMode::Offset(_)) => {
+            return Err(RequestError::undeclared(
+                "the deprecated FetchRel offset field is not accepted; use offset_expr",
+            ));
+        }
+    };
+    let count = match fetch.count_mode.as_ref() {
+        None => None,
+        Some(fetch_rel::CountMode::CountExpr(count)) => Some(fetch_row_count(count, "count")?),
+        #[allow(deprecated)]
+        Some(fetch_rel::CountMode::Count(_)) => {
+            return Err(RequestError::undeclared(
+                "the deprecated FetchRel count field is not accepted; use count_expr",
+            ));
+        }
+    };
+    Ok((offset, count))
+}
+
+/// Reads a fetch offset or count, which the profile accepts only as a
+/// non-negative `i64` literal.
+fn fetch_row_count(expression: &Expression, role: &str) -> Result<u64, RequestError> {
+    let Some(RexType::Literal(literal)) = expression.rex_type.as_ref() else {
+        return Err(RequestError::undeclared(format!(
+            "a FetchRel {role} must be an i64 literal"
+        )));
+    };
+    let Some(LiteralType::I64(rows)) = literal.literal_type else {
+        return Err(RequestError::undeclared(format!(
+            "a FetchRel {role} must be an i64 literal"
+        )));
+    };
+    u64::try_from(rows)
+        .map_err(|_| RequestError::invalid(format!("a FetchRel {role} must not be negative")))
 }
 
 /// Validates the optional `FilterRel` that requests filter pushdown.
@@ -145,7 +225,7 @@ fn validate_read(
         Some(rel::RelType::Read(read)) => read.as_ref(),
         _ => {
             return Err(RequestError::undeclared(
-                "the offered shape must be RelRoot -> ProjectRel? -> FilterRel? -> ReadRel",
+                "the offered shape must be RelRoot -> ProjectRel? -> FetchRel? -> FilterRel? -> ReadRel",
             ));
         }
     };

@@ -34,6 +34,16 @@ pub trait SqlDialect {
 
     /// Writes one validated typed literal according to the Data Source's rules.
     fn write_literal(literal: &LiteralValue, sql: &mut String);
+
+    /// The clause, following the rest of the statement, that skips `offset`
+    /// rows and returns at most `count` of the rest, or all of them when
+    /// `count` is `None`.
+    ///
+    /// `None`, the default, means the Data Source has no such clause for
+    /// these values, and the fetch stays in the local plan.
+    fn fetch_clause(_offset: u64, _count: Option<u64>) -> Option<String> {
+        None
+    }
 }
 
 /// Connector-trusted syntax and dialect-rendered values composed as SQL text.
@@ -98,7 +108,7 @@ impl Fragment {
     }
 
     /// Wraps text already rendered by a dialect as one fragment.
-    fn text(value: String) -> Self {
+    pub(crate) fn text(value: String) -> Self {
         Self {
             tokens: vec![Token::Text(value)],
         }

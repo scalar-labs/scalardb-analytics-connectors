@@ -7,6 +7,8 @@
 #include "duckdb/execution/expression_executor.hpp"
 #include "duckdb/function/table/arrow.hpp"
 #include "duckdb/planner/expression/bound_reference_expression.hpp"
+#include "duckdb/planner/operator/logical_get.hpp"
+#include "duckdb/planner/operator/logical_limit.hpp"
 #include "local_plan.hpp"
 #include "offered_plan.hpp"
 #include "settings.hpp"
@@ -33,6 +35,8 @@ struct Adopted {
 	std::vector<duckdb::idx_t> columns;
 	// Whether a local plan remains, for EXPLAIN.
 	bool local_plan = false;
+	// Whether the result covers a LIMIT, which has left DuckDB's plan.
+	bool limited = false;
 };
 
 // What a stale-registration message adds: how the adapter recovers.
@@ -59,6 +63,7 @@ struct ScanData : public duckdb::TableFunctionData {
 	duckdb::unique_ptr<duckdb::FunctionData> Copy() const override {
 		auto copy = duckdb::make_uniq<ScanData>(data_source, shape, table);
 		copy->adopted = adopted;
+		copy->conditions = conditions;
 		copy->offered = offered;
 		copy->failure = failure;
 		return std::move(copy);
@@ -75,6 +80,9 @@ struct ScanData : public duckdb::TableFunctionData {
 	duckdb::TableCatalogEntry &table;
 	// The adopted result, if any.
 	std::shared_ptr<const Adopted> adopted;
+	// The conditions the adopted result was offered with, which a request
+	// for the same region with a LIMIT offers again.
+	std::vector<substrait::Expression> conditions;
 	// Whether the scan's region was offered during optimization.
 	bool offered = false;
 	// Why the last request was not adopted.
@@ -89,14 +97,15 @@ struct ScanData : public duckdb::TableFunctionData {
 // library defect produces, is thrown instead.
 std::shared_ptr<const Adopted> Plan(duckdb::ClientContext &context, const ScanData &data,
                                     const std::vector<duckdb::idx_t> &columns,
-                                    const std::vector<substrait::Expression> &conditions, std::string &failure) {
+                                    const std::vector<substrait::Expression> &conditions,
+                                    const std::optional<Fetch> &fetch, std::string &failure) {
 	auto &api = data.data_source->api;
 	auto &shape = *data.shape;
 	std::vector<Field> requested;
 	for (auto column : columns) {
 		requested.push_back(shape.fields[column]);
 	}
-	auto bytes = OfferedPlan(shape, columns, conditions).SerializeAsString();
+	auto bytes = OfferedPlan(shape, columns, conditions, fetch).SerializeAsString();
 	ScalardbAnalyticsConnectorPushdownResult *result = nullptr;
 	try {
 		auto lease = data.data_source->Session();
@@ -118,6 +127,7 @@ std::shared_ptr<const Adopted> Plan(duckdb::ClientContext &context, const ScanDa
 	}
 	auto adopted = std::make_shared<Adopted>(api);
 	adopted->columns = columns;
+	adopted->limited = fetch.has_value();
 	substrait::Plan remote_plan;
 	auto remote_bytes = api.pushdown_result_remote_plan(result);
 	if (!remote_plan.ParseFromArray(remote_bytes.data, static_cast<int>(remote_bytes.length))) {
@@ -193,20 +203,21 @@ void PushdownComplexFilter(duckdb::ClientContext &context, duckdb::LogicalGet &g
 	}
 	std::string failure;
 	if (!conditions.empty()) {
-		auto adopted = Plan(context, data, columns, conditions, failure);
+		auto adopted = Plan(context, data, columns, conditions, std::nullopt, failure);
 		if (adopted) {
 			// Adoption: the result and the filters it covers change together.
 			for (auto i = covered.rbegin(); i != covered.rend(); i++) {
 				filters.erase(filters.begin() + static_cast<std::ptrdiff_t>(*i));
 			}
 			data.adopted = std::move(adopted);
+			data.conditions = std::move(conditions);
 			return;
 		}
 		failure = "with its filters, " + failure + "; without them, ";
 	}
 	// Then the read alone, leaving every filter in DuckDB.
 	std::string read_failure;
-	data.adopted = Plan(context, data, columns, {}, read_failure);
+	data.adopted = Plan(context, data, columns, {}, std::nullopt, read_failure);
 	data.failure = failure + read_failure;
 }
 
@@ -269,6 +280,9 @@ struct ScanGlobalState : public duckdb::GlobalTableFunctionState {
 	// Top-level negative-scale decimals and the power of ten that scales them.
 	std::vector<std::pair<duckdb::idx_t, double>> scaled;
 	std::vector<OutputColumn> outputs;
+	// The rows the local filter has passed so far, which the local fetch
+	// counts.
+	duckdb::idx_t passed = 0;
 	bool done = false;
 	// Whether the read failed, which may leave the session unusable.
 	bool failed = false;
@@ -334,7 +348,7 @@ duckdb::unique_ptr<duckdb::GlobalTableFunctionState> InitGlobal(duckdb::ClientCo
 	if (!adopted && !data.offered) {
 		// The optimizer never offered the region; read the columns DuckDB
 		// asks for.
-		adopted = Plan(context, data, ReadColumns(input.column_ids), {}, failure);
+		adopted = Plan(context, data, ReadColumns(input.column_ids), {}, std::nullopt, failure);
 	}
 	if (!adopted) {
 		throw duckdb::IOException("ScalarDB Analytics cannot read %s: %s",
@@ -423,6 +437,34 @@ bool NextBatch(duckdb::ClientContext &context, ScanGlobalState &global, ScanLoca
 	return true;
 }
 
+// Keeps the rows of `rows`, the next ones the local filter passed, that the
+// local fetch keeps, and ends the read once the fetch has every row it
+// returns. Returns false when it keeps none of them.
+bool Fetched(const Fetch &fetch, ScanGlobalState &global, duckdb::DataChunk &rows) {
+	auto first = global.passed;
+	global.passed += rows.size();
+	auto begin = duckdb::MaxValue(fetch.offset, first);
+	auto end = global.passed;
+	if (fetch.count) {
+		auto last = fetch.offset + *fetch.count;
+		end = duckdb::MinValue(end, last);
+		if (global.passed >= last) {
+			global.done = true;
+		}
+	}
+	if (end <= begin) {
+		return false;
+	}
+	if (begin > first || end < global.passed) {
+		duckdb::SelectionVector selection(end - begin);
+		for (auto row = begin; row < end; row++) {
+			selection.set_index(row - begin, row - first);
+		}
+		rows.Slice(selection, end - begin);
+	}
+	return true;
+}
+
 void Scan(duckdb::ClientContext &context, duckdb::TableFunctionInput &input, duckdb::DataChunk &output) {
 	auto &global = input.global_state->Cast<ScanGlobalState>();
 	auto &local = input.local_state->Cast<ScanLocalState>();
@@ -474,6 +516,11 @@ void Scan(duckdb::ClientContext &context, duckdb::TableFunctionInput &input, duc
 				local.remote.Slice(selection, count);
 			}
 		}
+		if (auto &fetch = global.adopted->program.fetch) {
+			if (!Fetched(*fetch, global, local.remote)) {
+				continue;
+			}
+		}
 		local.output.Reset();
 		local.projection.Execute(local.remote, local.output);
 		for (duckdb::idx_t i = 0; i < global.outputs.size(); i++) {
@@ -508,6 +555,7 @@ duckdb::InsertionOrderPreservingMap<std::string> ToString(duckdb::TableFunctionT
 	if (data.adopted) {
 		result["Local Plan"] = data.adopted->local_plan ? "yes" : "no";
 		result["Local Filter"] = data.adopted->program.filter ? "yes" : "no";
+		result["Local Fetch"] = data.adopted->program.fetch ? "yes" : "no";
 	}
 	return result;
 }
@@ -519,7 +567,84 @@ duckdb::BindInfo BindInfo(const duckdb::optional_ptr<duckdb::FunctionData> bind_
 	return duckdb::BindInfo(bind_data->Cast<ScanData>().table);
 }
 
+// The fetch of a LIMIT whose limit and offset are constants, or none.
+std::optional<Fetch> ConstantFetch(const duckdb::LogicalLimit &limit) {
+	Fetch fetch {0, std::nullopt};
+	switch (limit.offset_val.Type()) {
+	case duckdb::LimitNodeType::UNSET:
+		break;
+	case duckdb::LimitNodeType::CONSTANT_VALUE:
+		fetch.offset = limit.offset_val.GetConstantValue();
+		break;
+	default:
+		return std::nullopt;
+	}
+	switch (limit.limit_val.Type()) {
+	case duckdb::LimitNodeType::UNSET:
+		break;
+	case duckdb::LimitNodeType::CONSTANT_VALUE:
+		fetch.count = limit.limit_val.GetConstantValue();
+		break;
+	default:
+		return std::nullopt;
+	}
+	return fetch;
+}
+
+// The scan a LIMIT applies to row by row: its input through projections,
+// which keep each row, when that is a scan of this adapter. Any other
+// operator between them, such as a filter DuckDB kept, changes which rows
+// the LIMIT counts.
+duckdb::LogicalGet *LimitedScan(duckdb::LogicalOperator &limit) {
+	auto *input = limit.children[0].get();
+	while (input->type == duckdb::LogicalOperatorType::LOGICAL_PROJECTION) {
+		input = input->children[0].get();
+	}
+	if (input->type != duckdb::LogicalOperatorType::LOGICAL_GET) {
+		return nullptr;
+	}
+	auto &get = input->Cast<duckdb::LogicalGet>();
+	if (get.function.function != Scan) {
+		return nullptr;
+	}
+	return &get;
+}
+
+// Offers each LIMIT directly above an adopted scan with the scan's region,
+// and removes the LIMIT when the result for the larger region is adopted.
+void PushdownLimits(duckdb::ClientContext &context, duckdb::unique_ptr<duckdb::LogicalOperator> &op) {
+	for (auto &child : op->children) {
+		PushdownLimits(context, child);
+	}
+	if (op->type != duckdb::LogicalOperatorType::LOGICAL_LIMIT) {
+		return;
+	}
+	auto fetch = ConstantFetch(op->Cast<duckdb::LogicalLimit>());
+	auto *get = LimitedScan(*op);
+	if (!fetch || !get) {
+		return;
+	}
+	auto &data = get->bind_data->Cast<ScanData>();
+	// A request carries one fetch, so offering a LIMIT above one the adopted
+	// result covers would lose the inner LIMIT; the outer one stays in DuckDB.
+	if (!data.adopted || data.adopted->limited) {
+		return;
+	}
+	// A result that is not adopted leaves the earlier one and the LIMIT.
+	std::string failure;
+	auto adopted = Plan(context, data, data.adopted->columns, data.conditions, fetch, failure);
+	if (!adopted) {
+		return;
+	}
+	data.adopted = std::move(adopted);
+	op = std::move(op->children[0]);
+}
+
 } // namespace
+
+void PushdownLimits(duckdb::OptimizerExtensionInput &input, duckdb::unique_ptr<duckdb::LogicalOperator> &plan) {
+	PushdownLimits(input.context, plan);
+}
 
 duckdb::TableFunction ScanFunction() {
 	duckdb::TableFunction function("scalardb_analytics_scan", {}, Scan);

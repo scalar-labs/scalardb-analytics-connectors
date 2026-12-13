@@ -16,6 +16,11 @@ bool FilterAboveScan(const std::string &plan) {
 	return plan.find("FILTER") != std::string::npos;
 }
 
+// Whether DuckDB still applies a LIMIT above the scan.
+bool LimitAboveScan(const std::string &plan) {
+	return plan.find("LIMIT") != std::string::npos;
+}
+
 } // namespace
 
 TEST_CASE("fully-local fallback runs the local filter and projection over the remote rows") {
@@ -130,6 +135,58 @@ TEST_CASE("a later pushdown callback leaves its filters in DuckDB") {
 	auto query = "WITH c AS MATERIALIZED (SELECT value FROM p.batches.\"5\" WHERE value <> 2) "
 	             "SELECT value FROM c WHERE value >= 2 UNION ALL SELECT value FROM c WHERE value < 1 ORDER BY value";
 	CHECK(database.Rows(query) == std::vector<std::vector<std::string>> {{"0"}, {"3"}, {"4"}});
+}
+
+TEST_CASE("a LIMIT is offered with the scan's region and applied by its local plan") {
+	Database database;
+	test_support::AttachFixture(database, "p", {{{"batches", "5"}, test_support::ValueColumn()}});
+	// The test Connector keeps the fetch local; the scan applies it over the
+	// remote rows in their order, after the local filter.
+	auto offset = "SELECT value FROM p.batches.\"5\" LIMIT 2 OFFSET 1";
+	auto plan = database.Explain(offset);
+	CHECK_FALSE(LimitAboveScan(plan));
+	CHECK_THAT(plan, ContainsSubstring("Local Fetch: yes"));
+	CHECK(database.Rows(offset) == std::vector<std::vector<std::string>> {{"1"}, {"2"}});
+
+	auto filtered = "SELECT value + 1 FROM p.batches.\"5\" WHERE value >= 2 LIMIT 2";
+	plan = database.Explain(filtered);
+	CHECK_FALSE(LimitAboveScan(plan));
+	CHECK_FALSE(FilterAboveScan(plan));
+	CHECK(database.Rows(filtered) == std::vector<std::vector<std::string>> {{"3"}, {"4"}});
+
+	CHECK(database.Rows("SELECT value FROM p.batches.\"5\" OFFSET 3") ==
+	      std::vector<std::vector<std::string>> {{"3"}, {"4"}});
+}
+
+TEST_CASE("a local fetch counts rows across DuckDB's vectors") {
+	Database database;
+	test_support::AttachFixture(database, "p", {{{"batches", "5000"}, test_support::ValueColumn()}});
+	// Rows 2500 through 4499: the window starts and ends inside vectors.
+	CHECK(database.Rows("SELECT count(*), min(value), max(value) FROM "
+	                    "(SELECT value FROM p.batches.\"5000\" LIMIT 2000 OFFSET 2500)") ==
+	      std::vector<std::vector<std::string>> {{"2000", "2500", "4499"}});
+}
+
+TEST_CASE("a LIMIT above another LIMIT keeps the rows both keep") {
+	Database database;
+	test_support::AttachFixture(database, "p", {{{"batches", "5"}, test_support::ValueColumn()}});
+	CHECK(database.Rows("SELECT value FROM (SELECT value FROM p.batches.\"5\" LIMIT 2) LIMIT 4") ==
+	      std::vector<std::vector<std::string>> {{"0"}, {"1"}});
+	CHECK(database.Rows("SELECT value FROM (SELECT value FROM p.batches.\"5\" LIMIT 3 OFFSET 1) LIMIT 4 OFFSET 1") ==
+	      std::vector<std::vector<std::string>> {{"2"}, {"3"}});
+}
+
+TEST_CASE("a LIMIT above a filter DuckDB keeps stays in DuckDB") {
+	Database database;
+	test_support::AttachFixture(database, "p", {{{"tests", "unlowerable"}, test_support::ValueColumn()}});
+	// The filter stays in DuckDB between the LIMIT and the scan, so the LIMIT
+	// counts rows the scan's region does not describe.
+	auto query = "SELECT value FROM p.tests.unlowerable WHERE value = 1 LIMIT 1";
+	auto plan = database.Explain(query);
+	CHECK(FilterAboveScan(plan));
+	CHECK(LimitAboveScan(plan));
+	CHECK_THAT(plan, ContainsSubstring("Local Fetch: no"));
+	CHECK(database.Rows(query) == std::vector<std::vector<std::string>> {{"1"}});
 }
 
 TEST_CASE("a read stops at the read timeout") {

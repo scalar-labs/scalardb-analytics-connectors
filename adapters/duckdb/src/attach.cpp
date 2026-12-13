@@ -18,6 +18,7 @@
 #include "duckdb/parser/parsed_data/attach_info.hpp"
 #include "duckdb/storage/storage_extension.hpp"
 #include "register.hpp"
+#include "scan.hpp"
 #include "settings.hpp"
 #include "scalardb_analytics_duckdb.hpp"
 
@@ -376,6 +377,9 @@ void RegisterWith(duckdb::ExtensionLoader &loader, const ScalardbAnalyticsConnec
 	auto info = duckdb::make_shared_ptr<AdapterStorageInfo>(api);
 	storage->storage_info = info;
 	duckdb::StorageExtension::Register(config, TYPE_NAME, std::move(storage));
+	duckdb::OptimizerExtension limits;
+	limits.optimize_function = PushdownLimits;
+	duckdb::OptimizerExtension::Register(config, std::move(limits));
 
 	duckdb::SecretType secret_type;
 	secret_type.name = TYPE_NAME;

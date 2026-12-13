@@ -291,8 +291,12 @@ Connection settings passed by the caller cannot override fixed settings.
   Adapter adopts the proposal only if it can convert the complete local plan to
   native Query Engine work. The connector SDK does not apply a leftover
   expression after the source returns Arrow.
-- Limit, aggregation, sort, TopN, and join translation are not part of the
-  initial implementation. Their planner rules stay `Unsupported` until their
+- A fetch (LIMIT and OFFSET) moves to the remote plan only once no filter
+  stays local below it. `connector-sql`'s `FetchPushdown` rule moves it when
+  the dialect's `SqlDialect::fetch_clause` renders it, which the PostgreSQL
+  connector does; for the other connectors the fetch stays in the local plan.
+- Aggregation, sort, TopN, and join translation are not part of the initial
+  implementation. Their planner rules stay `Unsupported` until their
   end-to-end semantics and execution paths exist.
 
 ### Plan-aware support decisions
