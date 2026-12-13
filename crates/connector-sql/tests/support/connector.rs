@@ -7,11 +7,11 @@ use connector_sdk::{Component, Connector, Session};
 ///
 /// Its session has no context, its planning facts are the plan's table
 /// binding alone, its filters run remotely exactly when `$runs_remotely` is
-/// true, and it returns driver output unchanged. Literals render as a marker,
+/// true, its dialect has a fetch clause exactly when `$fetches` is true, and it returns driver output unchanged. Literals render as a marker,
 /// because these tests check SQL shape rather than spelling. Its catalog
 /// reads are never requested.
 macro_rules! sql_test_connector {
-    ($name:ident, runs_remotely = $runs_remotely:expr) => {
+    ($name:ident, runs_remotely = $runs_remotely:expr, fetches = $fetches:expr) => {
         pub(crate) struct $name;
 
         impl connector_sdk::Connector for $name {
@@ -77,6 +77,10 @@ macro_rules! sql_test_connector {
 
             fn write_literal(_literal: &connector_sdk::LiteralValue, sql: &mut String) {
                 sql.push_str("test_literal");
+            }
+
+            fn fetch_clause(offset: u64, count: Option<u64>) -> Option<String> {
+                $fetches.then(|| format!("test_fetch({offset}, {count:?})"))
             }
         }
 

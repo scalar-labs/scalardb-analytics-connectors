@@ -169,6 +169,7 @@ fn referenced_base_positions(
             field_positions(condition, &mut needed);
             referenced_base_positions(input, needed, base);
         }
+        LogicalRelation::Fetch { input, .. } => referenced_base_positions(input, needed, base),
         LogicalRelation::Project {
             input,
             expressions,
@@ -204,7 +205,9 @@ fn referenced_base_positions(
 fn relation_width(relation: &LogicalRelation) -> usize {
     match relation {
         LogicalRelation::Read { base_schema, .. } => base_schema.fields().len(),
-        LogicalRelation::Filter { input, .. } => relation_width(input),
+        LogicalRelation::Filter { input, .. } | LogicalRelation::Fetch { input, .. } => {
+            relation_width(input)
+        }
         LogicalRelation::Project { output_mapping, .. } => output_mapping.len(),
         LogicalRelation::RemoteResult { output_schema, .. } => output_schema.fields().len(),
     }

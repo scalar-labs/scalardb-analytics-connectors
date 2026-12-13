@@ -13,10 +13,10 @@ use connector_sdk::{
 use connector_sql::{RenderedQuery, SqlExecutor, SqlRead, TranslationError, translate};
 use futures_core::Stream;
 use substrait::proto::{
-    Expression, FilterRel, FunctionArgument, NamedStruct, Plan, PlanRel, ProjectRel, ReadRel, Rel,
-    RelCommon, RelRoot, Type, Version, expression,
+    Expression, FetchRel, FilterRel, FunctionArgument, NamedStruct, Plan, PlanRel, ProjectRel,
+    ReadRel, Rel, RelCommon, RelRoot, Type, Version, expression,
     extensions::{SimpleExtensionDeclaration, SimpleExtensionUri, simple_extension_declaration},
-    function_argument, plan_rel, read_rel, rel, rel_common, r#type,
+    fetch_rel, function_argument, plan_rel, read_rel, rel, rel_common, r#type,
 };
 
 mod support;
@@ -27,8 +27,18 @@ use support::{
     connector::{self, sql_test_connector},
 };
 
-sql_test_connector!(AcceptsFilters, runs_remotely = true);
-sql_test_connector!(RejectsFilters, runs_remotely = false);
+sql_test_connector!(AcceptsFilters, runs_remotely = true, fetches = false);
+sql_test_connector!(RejectsFilters, runs_remotely = false, fetches = false);
+sql_test_connector!(
+    AcceptsFiltersAndFetches,
+    runs_remotely = true,
+    fetches = true
+);
+sql_test_connector!(
+    RejectsFiltersAcceptsFetches,
+    runs_remotely = false,
+    fetches = true
+);
 
 const COMPARISON_URI_ANCHOR: u32 = 1;
 const BOOLEAN_URI_ANCHOR: u32 = 2;
@@ -196,6 +206,171 @@ fn base_names(pushdown: &PlannedPushdown<PlannedRead<SqlRead>>) -> Vec<String> {
         .iter()
         .map(|field| field.name().to_owned())
         .collect()
+}
+
+/// The relation kinds of a Substrait plan from its root down.
+fn shape(plan: &Plan) -> Vec<&'static str> {
+    let plan_rel::RelType::Root(root) = plan.relations[0].rel_type.as_ref().unwrap() else {
+        panic!("expected root");
+    };
+    let mut kinds = Vec::new();
+    let mut relation = root.input.as_ref();
+    while let Some(current) = relation {
+        let (kind, input) = match current.rel_type.as_ref().unwrap() {
+            rel::RelType::Project(project) => ("project", project.input.as_deref()),
+            rel::RelType::Fetch(fetch) => ("fetch", fetch.input.as_deref()),
+            rel::RelType::Filter(filter) => ("filter", filter.input.as_deref()),
+            rel::RelType::Read(_) => ("read", None),
+            rel::RelType::ExtensionLeaf(_) => ("remote result", None),
+            _ => panic!("unexpected relation"),
+        };
+        kinds.push(kind);
+        relation = input;
+    }
+    kinds
+}
+
+#[test]
+fn an_accepted_filter_its_fetch_and_its_projection_move_into_the_remote_sql() {
+    let pushdown = plan_offered::<AcceptsFiltersAndFetches>(with_fetch(
+        requested_plan("equal:any1_any1", column(0)),
+        5,
+        Some(10),
+    ));
+    assert!(pushdown.local_plan.is_none());
+    assert_eq!(
+        shape(&pushdown.remote_plan),
+        ["project", "fetch", "filter", "read"]
+    );
+    // The fetch clause follows the filter.
+    let sql = &pushdown.remote.query.query.sql;
+    let (_, after_where) = sql.split_once(" WHERE ").unwrap();
+    assert!(after_where.ends_with(" test_fetch(5, Some(10))"));
+    assert_eq!(pushdown.remote.output_schema, pushdown.output_schema);
+}
+
+#[test]
+fn a_fetch_stays_local_above_a_rejected_filter() {
+    let pushdown = plan_offered::<RejectsFiltersAcceptsFetches>(with_fetch(
+        requested_plan("equal:any1_any1", column(0)),
+        5,
+        Some(10),
+    ));
+    assert_eq!(shape(&pushdown.remote_plan), ["read"]);
+    assert_eq!(
+        shape(pushdown.local_plan.as_ref().unwrap()),
+        ["project", "fetch", "filter", "remote result"]
+    );
+    assert!(!pushdown.remote.query.query.sql.contains("test_fetch"));
+}
+
+#[test]
+fn a_fetch_the_dialect_cannot_render_stays_local_above_the_remote_filter() {
+    let pushdown = plan_offered::<AcceptsFilters>(with_fetch(
+        requested_plan("equal:any1_any1", column(0)),
+        5,
+        Some(10),
+    ));
+    assert_eq!(shape(&pushdown.remote_plan), ["filter", "read"]);
+    assert_eq!(
+        shape(pushdown.local_plan.as_ref().unwrap()),
+        ["project", "fetch", "remote result"]
+    );
+    assert!(pushdown.remote.query.query.sql.contains(" WHERE "));
+}
+
+#[test]
+fn a_fetch_over_a_read_keeps_the_offered_output_names() {
+    let offered = || renamed(with_fetch(read_plan(), 0, Some(3)));
+    let output_names = |pushdown: &PlannedPushdown<PlannedRead<SqlRead>>| -> Vec<String> {
+        pushdown
+            .output_schema
+            .fields()
+            .iter()
+            .map(|field| field.name().to_owned())
+            .collect()
+    };
+
+    let remote = plan_offered::<AcceptsFiltersAndFetches>(offered());
+    assert!(remote.local_plan.is_none());
+    assert_eq!(output_names(&remote), ["a", "b", "c"]);
+    assert_eq!(remote.remote.output_schema, remote.output_schema);
+
+    // The local fetch keeps the renaming; the remote output keeps the
+    // read's names its RemoteResult carries.
+    let local = plan_offered::<AcceptsFilters>(offered());
+    assert_eq!(
+        shape(local.local_plan.as_ref().unwrap()),
+        ["fetch", "remote result"]
+    );
+    assert_eq!(output_names(&local), ["a", "b", "c"]);
+    assert_eq!(local.remote.output_schema, local.remote_base_schema);
+}
+
+#[test]
+fn translates_fetch_after_the_filter() {
+    let query = translate_success(with_fetch(
+        filter_read_plan(scalar(EQUAL, vec![column(0), i64_literal(7)])),
+        5,
+        None,
+    ));
+
+    assert_eq!(
+        query.sql,
+        "SELECT \"id_col\" AS \"id\", \"name_col\" AS \"name\", \"score_col\" AS \"score\" FROM \"physical\".\"users\" WHERE (\"id_col\" = test_literal('big_int:7')) test_fetch(5, None)"
+    );
+}
+
+#[test]
+fn reports_a_fetch_the_dialect_cannot_render_as_unsupported() {
+    let planner = TranslationPlanner::new();
+    let validated = std::cell::RefCell::new(None);
+    PushdownRequest {
+        offered_plan: with_fetch(read_plan(), 0, Some(3)),
+    }
+    .plan(&CapturingPlanner(&validated))
+    .unwrap();
+    let plan = validated.into_inner().unwrap();
+    assert!(matches!(
+        translate::<RejectsFilters>(&plan, &planner.relation, &planner.columns),
+        Err(TranslationError::Unsupported { .. })
+    ));
+}
+
+/// Keeps the validated offered plan for a later translation.
+struct CapturingPlanner<'a>(&'a RefCell<Option<LogicalPlan>>);
+
+impl ConnectorPlanner for CapturingPlanner<'_> {
+    type Query = RenderedQuery;
+
+    fn plan(&self, plan: &LogicalPlan) -> Result<PushdownResult<RenderedQuery>, PlanningError> {
+        self.0.replace(Some(plan.clone()));
+        Ok(PushdownResult::Unsupported {
+            reason: "test captured the plan".to_owned(),
+        })
+    }
+}
+
+/// Adds a fetch below the plan's projection, or at its root without one.
+fn with_fetch(mut plan: Plan, offset: i64, count: Option<i64>) -> Plan {
+    let rows = |rows| Box::new(i64_literal(rows));
+    let plan_rel::RelType::Root(root) = plan.relations[0].rel_type.as_mut().unwrap() else {
+        panic!("expected root");
+    };
+    let slot = match root.input.as_mut().unwrap().rel_type.as_mut().unwrap() {
+        rel::RelType::Project(project) => project.input.as_mut().unwrap().as_mut(),
+        _ => root.input.as_mut().unwrap(),
+    };
+    let input = std::mem::take(slot);
+    *slot = Rel {
+        rel_type: Some(rel::RelType::Fetch(Box::new(FetchRel {
+            input: Some(Box::new(input)),
+            offset_mode: Some(fetch_rel::OffsetMode::OffsetExpr(rows(offset))),
+            count_mode: count.map(|count| fetch_rel::CountMode::CountExpr(rows(count))),
+            ..Default::default()
+        }))),
+    };
+    plan
 }
 
 #[test]

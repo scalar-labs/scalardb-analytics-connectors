@@ -147,8 +147,8 @@ defined in [Read request representation](connector-contract.md#read-request-repr
 
 An adapter follows these conventions when it translates a native region:
 
-- **One region, one complete request.** Read, filter, and projection that the
-  native planner presents together are offered as one plan. Alternative regions
+- **One region, one complete request.** Read, filter, LIMIT, and projection
+  that the native planner presents together are offered as one plan. Alternative regions
   or join topologies are separate requests
   ([Alternative requests and joins](query-engine-pushdown.md#alternative-requests-and-joins)).
 - **The binding is copied, not built.** `namedTable` carries the table's name
@@ -164,7 +164,9 @@ An adapter follows these conventions when it translates a native region:
 - **Scan-local hooks become explicit operators.** When a Query Engine hands the
   adapter pushed filters or projected columns at the scan, as DuckDB table
   functions do, the adapter expresses them as `FilterRel` and `ProjectRel` above
-  a bare `ReadRel`, never in `ReadRel.filter` or `ReadRel.projection`.
+  a bare `ReadRel`, never in `ReadRel.filter` or `ReadRel.projection`. A
+  LIMIT is offered as a `FetchRel` only when it applies to the scan's rows
+  directly, with no native operator left between them that removes rows.
 - **Only representable semantics are offered.** Native parameters are resolved
   to literals first. A condition whose meaning or literal Substrait cannot
   express stays in the Query Engine and is not part of the offered region.

@@ -9,10 +9,11 @@ mod validation;
 
 use analytics_types::AnalyticsSchema;
 use substrait::proto::{
-    ExtensionLeafRel, FilterRel, NamedStruct, Plan, PlanRel, ProjectRel, ReadRel, Rel, RelCommon,
-    RelRoot, Version,
+    Expression, ExtensionLeafRel, FetchRel, FilterRel, NamedStruct, Plan, PlanRel, ProjectRel,
+    ReadRel, Rel, RelCommon, RelRoot, Version,
+    expression::{Literal, RexType, literal::LiteralType},
     extensions::{SimpleExtensionDeclaration, SimpleExtensionUri},
-    plan_rel, read_rel, rel, rel_common,
+    fetch_rel, plan_rel, read_rel, rel, rel_common,
 };
 
 use crate::RequestError;
@@ -99,6 +100,17 @@ pub enum LogicalRelation {
     Filter {
         input: Box<LogicalRelation>,
         condition: LogicalExpression,
+    },
+    /// Skips `offset` rows of its input and returns at most `count` of the
+    /// rest, or all of them when `count` is `None`, without changing its
+    /// input schema.
+    ///
+    /// Without an ordering below it, which rows a fetch returns is
+    /// unspecified, so any `count` rows after any `offset` rows satisfy it.
+    Fetch {
+        input: Box<LogicalRelation>,
+        offset: u64,
+        count: Option<u64>,
     },
     /// Computes expressions and selects output positions using Substrait emit semantics.
     Project {
@@ -215,7 +227,9 @@ impl LogicalRelation {
     /// Walks through unary operators to the relation that supplies their rows.
     fn terminal(&self) -> &Self {
         match self {
-            Self::Filter { input, .. } | Self::Project { input, .. } => input.terminal(),
+            Self::Filter { input, .. }
+            | Self::Fetch { input, .. }
+            | Self::Project { input, .. } => input.terminal(),
             Self::Read { .. } | Self::RemoteResult { .. } => self,
         }
     }
@@ -224,9 +238,9 @@ impl LogicalRelation {
     fn contains_remote_result(&self) -> bool {
         match self {
             Self::Read { .. } => false,
-            Self::Filter { input, .. } | Self::Project { input, .. } => {
-                input.contains_remote_result()
-            }
+            Self::Filter { input, .. }
+            | Self::Fetch { input, .. }
+            | Self::Project { input, .. } => input.contains_remote_result(),
             Self::RemoteResult { .. } => true,
         }
     }
@@ -255,6 +269,19 @@ impl LogicalRelation {
                     ..Default::default()
                 }))
             }
+            LogicalRelation::Fetch {
+                input,
+                offset,
+                count,
+            } => rel::RelType::Fetch(Box::new(FetchRel {
+                input: Some(Box::new((*input).into_substrait(extensions))),
+                offset_mode: Some(fetch_rel::OffsetMode::OffsetExpr(Box::new(row_count(
+                    offset,
+                )))),
+                count_mode: count
+                    .map(|count| fetch_rel::CountMode::CountExpr(Box::new(row_count(count)))),
+                ..Default::default()
+            })),
             LogicalRelation::Project {
                 input,
                 expressions,
@@ -283,5 +310,17 @@ impl LogicalRelation {
         Rel {
             rel_type: Some(rel_type),
         }
+    }
+}
+
+/// Encodes a fetch offset or count as the non-null `i64` literal the profile
+/// accepts for it.
+fn row_count(rows: u64) -> Expression {
+    let rows = i64::try_from(rows).expect("fetch row counts are validated from i64 literals");
+    Expression {
+        rex_type: Some(RexType::Literal(Literal {
+            literal_type: Some(LiteralType::I64(rows)),
+            ..Default::default()
+        })),
     }
 }

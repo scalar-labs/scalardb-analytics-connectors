@@ -1,4 +1,4 @@
-//! PostgreSQL spelling of identifiers and typed literals.
+//! PostgreSQL spelling of identifiers, typed literals, and the fetch clause.
 //!
 //! Literals rely on the fixed session setting `standard_conforming_strings =
 //! on`, under which a backslash in a quoted string is an ordinary character.
@@ -22,6 +22,13 @@ impl SqlDialect for PostgresConnector {
 
     fn write_literal(literal: &LiteralValue, sql: &mut String) {
         sql.push_str(&literal_sql(literal));
+    }
+
+    fn fetch_clause(offset: u64, count: Option<u64>) -> Option<String> {
+        Some(match count {
+            Some(count) => format!("LIMIT {count} OFFSET {offset}"),
+            None => format!("OFFSET {offset}"),
+        })
     }
 }
 

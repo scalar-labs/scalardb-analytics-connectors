@@ -20,7 +20,7 @@ mod adbc;
 mod connector;
 
 use adbc::{Event, Fixture, FixtureExecution};
-connector::sql_test_connector!(FixtureSql, runs_remotely = false);
+connector::sql_test_connector!(FixtureSql, runs_remotely = false, fetches = false);
 
 #[test]
 fn public_sql_executable_query_path() {

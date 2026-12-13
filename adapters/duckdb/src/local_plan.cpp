@@ -238,6 +238,40 @@ bool Reject(std::string &reason, const std::string &why) {
 	return false;
 }
 
+// A fetch offset or count, which the contract makes a non-negative i64
+// literal.
+duckdb::idx_t FetchRows(const substrait::Expression &rows, const char *role) {
+	if (!rows.has_literal() || rows.literal().literal_type_case() != substrait::Expression_Literal::kI64 ||
+	    rows.literal().i64() < 0) {
+		Violation(std::string("the local fetch ") + role + " is not a non-negative i64 literal");
+	}
+	return static_cast<duckdb::idx_t>(rows.literal().i64());
+}
+
+// The rows a local fetch keeps.
+Fetch FetchOf(const substrait::FetchRel &fetch) {
+	Fetch rows {0, std::nullopt};
+	switch (fetch.offset_mode_case()) {
+	case substrait::FetchRel::OFFSET_MODE_NOT_SET:
+		break;
+	case substrait::FetchRel::kOffsetExpr:
+		rows.offset = FetchRows(fetch.offset_expr(), "offset");
+		break;
+	default:
+		Violation("the local fetch uses the deprecated offset field");
+	}
+	switch (fetch.count_mode_case()) {
+	case substrait::FetchRel::COUNT_MODE_NOT_SET:
+		break;
+	case substrait::FetchRel::kCountExpr:
+		rows.count = FetchRows(fetch.count_expr(), "count");
+		break;
+	default:
+		Violation("the local fetch uses the deprecated count field");
+	}
+	return rows;
+}
+
 } // namespace
 
 bool RemoteOutput(const substrait::Plan &remote_plan, std::vector<Field> &output) {
@@ -250,6 +284,10 @@ bool RemoteOutput(const substrait::Plan &remote_plan, std::vector<Field> &output
 	if (relation->has_project()) {
 		project = &relation->project();
 		relation = &project->input();
+	}
+	// A fetch and a filter keep their input's columns.
+	if (relation->has_fetch()) {
+		relation = &relation->fetch().input();
 	}
 	if (relation->has_filter()) {
 		relation = &relation->filter().input();
@@ -312,6 +350,10 @@ bool LowerLocalPlan(duckdb::ClientContext &context, const substrait::Plan &local
 	if (relation->has_project()) {
 		project = &relation->project();
 		relation = &project->input();
+	}
+	if (relation->has_fetch()) {
+		program.fetch = FetchOf(relation->fetch());
+		relation = &relation->fetch().input();
 	}
 	if (relation->has_filter()) {
 		filter = &relation->filter();

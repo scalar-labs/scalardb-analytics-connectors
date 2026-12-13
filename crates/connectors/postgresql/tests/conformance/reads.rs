@@ -97,6 +97,7 @@ pub fn read_cases() -> Vec<ReadCase> {
         });
     }
     cases.extend(filter_cases());
+    cases.extend(fetch_cases());
     cases
 }
 
@@ -200,6 +201,52 @@ fn filter_cases() -> Vec<ReadCase> {
             "a date literal before PostgreSQL's range",
             call("gt", vec![column(8), literal(LiteralType::Date(i32::MIN))]),
             local(),
+        ),
+    ]
+}
+
+/// A fetch runs remotely once no filter stays local below it, and returns
+/// the rows PostgreSQL's scan of the three-row table reaches first; above a
+/// local filter it stays local with the filter.
+fn fetch_cases() -> Vec<ReadCase> {
+    let remote_ids = |ids: Vec<i32>| remote(rows(vec![Arc::new(Int32Array::from(ids))]));
+    let case = |name, plan: ReadPlan, expected| ReadCase {
+        name,
+        offered: plan.project(vec![(0, "id")]).build(),
+        expected,
+    };
+    vec![
+        case(
+            "a fetch runs remotely",
+            filtering_table().fetch(0, Some(2)),
+            remote_ids(vec![1, 2]),
+        ),
+        case(
+            "a fetch with an offset runs remotely",
+            filtering_table().fetch(1, Some(1)),
+            remote_ids(vec![2]),
+        ),
+        case(
+            "a fetch with an offset and no count runs remotely",
+            filtering_table().fetch(2, None),
+            remote_ids(vec![3]),
+        ),
+        case(
+            "a fetch above a remote filter runs remotely",
+            filtering_table()
+                .filter(call("gt", vec![column(0), int(1)]))
+                .fetch(0, Some(1)),
+            remote_ids(vec![2]),
+        ),
+        case(
+            "a fetch above a local filter stays local",
+            filtering_table()
+                .filter(call("lt", vec![column(1), string("b")]))
+                .fetch(0, Some(1)),
+            ExpectedPlanning::Planned {
+                local_work: true,
+                result: Expected::Contract(rows(filtering_rows())),
+            },
         ),
     ]
 }
@@ -496,6 +543,14 @@ fn special() -> ReadPlan {
 }
 
 fn filtering(filter: Expression) -> Plan {
+    filtering_table()
+        .filter(filter)
+        .project(vec![(0, "id")])
+        .build()
+}
+
+/// A read of every column of `filtering`, in table order.
+fn filtering_table() -> ReadPlan {
     ReadPlan::new(
         [SCHEMA, "filtering"],
         vec![
@@ -510,9 +565,6 @@ fn filtering(filter: Expression) -> Plan {
             ("day", date(true)),
         ],
     )
-    .filter(filter)
-    .project(vec![(0, "id")])
-    .build()
 }
 
 /// Every row of `filtering`, as a remote result that leaves the filter local.

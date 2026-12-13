@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "duckdb/planner/expression.hpp"
+#include "offered_plan.hpp"
 #include "substrait/plan.pb.h"
 #include "types.hpp"
 
@@ -15,6 +16,9 @@ namespace scalardb_analytics_duckdb {
 struct LocalProgram {
 	// Keeps only the rows for which it is true; null when no row is removed.
 	duckdb::unique_ptr<duckdb::Expression> filter;
+	// The rows kept of those the filter passes, in the order the remote
+	// result returns them; none when every row is kept.
+	std::optional<Fetch> fetch;
 	// The output columns, in the order the offered plan requested them.
 	duckdb::vector<duckdb::unique_ptr<duckdb::Expression>> projection;
 };

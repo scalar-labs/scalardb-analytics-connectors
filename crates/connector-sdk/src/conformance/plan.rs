@@ -1,8 +1,8 @@
 //! Offered Substrait plans in the connector profile, as an Adapter would build
 //! them, for fixtures to describe their read requests.
 //!
-//! A plan reads one named table, optionally filters it, and optionally
-//! projects plain columns:
+//! A plan reads one named table, optionally filters it, optionally fetches
+//! some of its rows, and optionally projects plain columns:
 //!
 //! ```ignore
 //! use connector_sdk::conformance::plan::*;
@@ -20,10 +20,10 @@
 
 use crate::{BOOLEAN_FUNCTIONS_URI, COMPARISON_FUNCTIONS_URI, LOGICAL_TYPE_URI};
 use substrait::proto::{
-    Expression, FilterRel, FunctionArgument, NamedStruct, Plan, PlanRel, ProjectRel, ReadRel, Rel,
-    RelCommon, RelRoot, Type, expression,
+    Expression, FetchRel, FilterRel, FunctionArgument, NamedStruct, Plan, PlanRel, ProjectRel,
+    ReadRel, Rel, RelCommon, RelRoot, Type, expression,
     extensions::{SimpleExtensionDeclaration, SimpleExtensionUri, simple_extension_declaration},
-    function_argument, plan_rel, read_rel, rel, rel_common, r#type,
+    fetch_rel, function_argument, plan_rel, read_rel, rel, rel_common, r#type,
 };
 
 const COMPARISON_URI: u32 = 1;
@@ -46,7 +46,7 @@ const FUNCTIONS: [(u32, &str, &str); 11] = [
     (BOOLEAN_URI, "not", "not:bool"),
 ];
 
-/// A read of one named table with an optional filter and projection.
+/// A read of one named table with an optional filter, fetch, and projection.
 pub struct ReadPlan {
     /// The table's names, namespace first.
     pub table: Vec<String>,
@@ -55,6 +55,9 @@ pub struct ReadPlan {
     pub columns: Vec<(&'static str, Type)>,
     /// A Boolean condition over base-schema positions ([`column()`]).
     pub filter: Option<Expression>,
+    /// The rows to skip and, when present, the most rows to return after
+    /// them, applied to the filtered rows.
+    pub fetch: Option<(i64, Option<i64>)>,
     /// Output base-schema positions and their names; without it the read
     /// returns every base-schema column.
     pub project: Option<Vec<(i32, &'static str)>>,
@@ -67,6 +70,7 @@ impl ReadPlan {
             table: table.map(str::to_owned).to_vec(),
             columns,
             filter: None,
+            fetch: None,
             project: None,
         }
     }
@@ -77,13 +81,21 @@ impl ReadPlan {
         self
     }
 
+    /// Skips `offset` rows and returns at most `count` of the rest, or all
+    /// of them without a count.
+    pub fn fetch(mut self, offset: i64, count: Option<i64>) -> Self {
+        self.fetch = Some((offset, count));
+        self
+    }
+
     /// Returns only the given base-schema positions, under the given names.
     pub fn project(mut self, columns: Vec<(i32, &'static str)>) -> Self {
         self.project = Some(columns);
         self
     }
 
-    /// The offered plan: the read, then the filter, then the projection.
+    /// The offered plan: the read, then the filter, then the fetch, then the
+    /// projection.
     pub fn build(self) -> Plan {
         let names: Vec<String> = self
             .columns
@@ -113,6 +125,17 @@ impl ReadPlan {
                 rel_type: Some(rel::RelType::Filter(Box::new(FilterRel {
                     input: Some(Box::new(relation)),
                     condition: Some(Box::new(condition)),
+                    ..Default::default()
+                }))),
+            };
+        }
+        if let Some((offset, count)) = self.fetch {
+            let rows = |rows| Box::new(literal(expression::literal::LiteralType::I64(rows)));
+            relation = Rel {
+                rel_type: Some(rel::RelType::Fetch(Box::new(FetchRel {
+                    input: Some(Box::new(relation)),
+                    offset_mode: Some(fetch_rel::OffsetMode::OffsetExpr(rows(offset))),
+                    count_mode: count.map(|count| fetch_rel::CountMode::CountExpr(rows(count))),
                     ..Default::default()
                 }))),
             };

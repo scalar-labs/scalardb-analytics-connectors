@@ -61,6 +61,11 @@ impl SqlDialect for TestDialect {
             }
         }
     }
+
+    /// Marks the fetch's values without claiming any Data Source's syntax.
+    fn fetch_clause(offset: u64, count: Option<u64>) -> Option<String> {
+        Some(format!("test_fetch({offset}, {count:?})"))
+    }
 }
 
 fn write_marker(sql: &mut String, kind: &str, value: impl std::fmt::Display) {

@@ -316,6 +316,17 @@ pub fn read_cases() -> Vec<ReadCase> {
                 ids(&[1, 2, 3]),
             ])),
         },
+        ReadCase {
+            // SOQL's LIMIT is not used; the fetch stays local above the
+            // filter that runs remotely.
+            name: "a filter below a fetch runs remotely and the fetch stays local",
+            offered: filtered()
+                .filter(call("gt", vec![column(4), int(0)]))
+                .fetch(0, Some(1))
+                .project(vec![(0, "Id")])
+                .build(),
+            expected: local(ReadResult::Rows(filtered_rows(2, 2))),
+        },
         remote_filter(
             "an integer comparison runs remotely",
             call("gt", vec![column(4), int(0)]),

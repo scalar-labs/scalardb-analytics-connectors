@@ -172,6 +172,21 @@ fn replace_read_with_remote_result(
                 remote,
             )
         }
+        LogicalRelation::Fetch {
+            input,
+            offset,
+            count,
+        } => {
+            let (input, remote) = replace_read_with_remote_result(*input);
+            (
+                LogicalRelation::Fetch {
+                    input: Box::new(input),
+                    offset,
+                    count,
+                },
+                remote,
+            )
+        }
         LogicalRelation::Project {
             input,
             expressions,

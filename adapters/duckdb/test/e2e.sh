@@ -120,6 +120,18 @@ contains "partial pushdown runs the filter locally" "Local Filter: yes" \
 expect "an aggregate over a pushed filter" "2,20.00" \
 	"$(run "$attach SELECT count(*), sum(amount) FROM $orders WHERE id >= 2;")"
 
+# PostgreSQL returns some rows of those a LIMIT keeps; which ones the
+# queries leave unspecified, so the cases count them.
+expect "a LIMIT returns its number of rows" "2" \
+	"$(run "$attach SELECT count(*) FROM (SELECT id FROM $orders LIMIT 2);")"
+expect "a LIMIT with an OFFSET skips its rows" "1" \
+	"$(run "$attach SELECT count(*) FROM (SELECT id FROM $orders LIMIT 2 OFFSET 2);")"
+expect "a LIMIT above a pushed filter returns only filtered rows" "1,true" \
+	"$(run "$attach SELECT count(*), min(id) >= 2 FROM (SELECT id FROM $orders WHERE id >= 2 LIMIT 1);")"
+plan=$(run "$attach EXPLAIN SELECT id FROM $orders WHERE id >= 2 LIMIT 1 OFFSET 1;")
+contains "a LIMIT above a pushed filter runs in PostgreSQL" "Local Plan: no" "$plan" yes
+contains "a LIMIT above a pushed filter leaves no LIMIT in DuckDB" "LIMIT" "$plan" no
+
 expect "a join with a DuckDB table" "alice,gold
 bob,silver" "$(run "$attach CREATE TEMP TABLE tiers AS SELECT * FROM (VALUES (1, 'gold'), (2, 'silver')) t(id, tier);
     SELECT o.customer, t.tier FROM $orders o JOIN tiers t USING (id) ORDER BY o.id;")"

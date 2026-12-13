@@ -340,11 +340,11 @@ by the SDK at execution time.
 ## Current subset
 
 The common offered validator currently accepts one fixed logical shape:
-`RelRoot -> ProjectRel? -> FilterRel? -> ReadRel`. The terminal read is a bare
-named-table scan. A rewrite ships filtering or projection by moving its
-`Filter` or `Project` node into the remote plan; it does not encode that
-decision in Substrait's scan-local `ReadRel.filter` or
-`ReadRel.projection` fields.
+`RelRoot -> ProjectRel? -> FetchRel? -> FilterRel? -> ReadRel`. The terminal
+read is a bare named-table scan. A rewrite ships filtering, a fetch, or
+projection by moving its `Filter`, `Fetch`, or `Project` node into the remote
+plan; it does not encode that decision in Substrait's scan-local
+`ReadRel.filter` or `ReadRel.projection` fields.
 
 This distinction is intentional. Substrait's read fields express operations
 already embedded in a scan. Pushdown planning instead performs query
@@ -355,9 +355,9 @@ The Connector's remote query generator later translates the complete remote
 operator tree into SQL or another Data Source-specific query.
 
 The initial `QueryPlan` contains
-`Project? -> Filter? -> RemoteResult` as a `LogicalPlan`. Converting that plan
-to the boundary representation produces
-`RelRoot -> ProjectRel? -> FilterRel? -> ExtensionLeafRel(RemoteResult)`.
+`Project? -> Fetch? -> Filter? -> RemoteResult` as a `LogicalPlan`. Converting
+that plan to the boundary representation produces
+`RelRoot -> ProjectRel? -> FetchRel? -> FilterRel? -> ExtensionLeafRel(RemoteResult)`.
 Before this boundary conversion, `PlannedPushdown` construction asserts the
 remote-to-local schema and final offered output schema on the internal plans.
 An unchanged decomposition is a no-op rather than a distinct planning result.

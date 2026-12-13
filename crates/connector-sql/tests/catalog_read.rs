@@ -14,7 +14,7 @@ mod connector;
 use adbc::{Event, Fixture, FixtureExecution};
 use connector_adbc::AdbcConnection;
 
-connector::sql_test_connector!(FixtureSql, runs_remotely = false);
+connector::sql_test_connector!(FixtureSql, runs_remotely = false, fetches = false);
 
 #[test]
 fn catalog_reads_run_their_statements_in_order() {

@@ -32,7 +32,7 @@ impl ExpressionRef for LogicalExpression {
 
 /// Derives the schema produced by a relation tree before root output names are applied.
 ///
-/// Filters preserve their input schema. Projects apply their expressions and
+/// Filters and fetches preserve their input schema. Projects apply their expressions and
 /// output mapping to the recursively derived input schema.
 fn derive_relation_output_schema(
     relation: &LogicalRelation,
@@ -49,6 +49,7 @@ fn derive_relation_output_schema(
             }
             Ok(input_schema)
         }
+        LogicalRelation::Fetch { input, .. } => derive_relation_output_schema(input),
         LogicalRelation::Project {
             input,
             expressions,
@@ -77,7 +78,9 @@ pub(super) fn derive_output_field_positions(
         LogicalRelation::RemoteResult { output_schema, .. } => {
             Ok((0..output_schema.fields().len()).collect())
         }
-        LogicalRelation::Filter { input, .. } => derive_output_field_positions(input),
+        LogicalRelation::Filter { input, .. } | LogicalRelation::Fetch { input, .. } => {
+            derive_output_field_positions(input)
+        }
         LogicalRelation::Project {
             input,
             expressions,

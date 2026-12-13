@@ -1098,15 +1098,18 @@ The initial accepted offered shape is:
 Plan
  +- RelRoot (output column names)
      +- ProjectRel? (outermost when present)
-         +- FilterRel?
-             +- ReadRel
-                 +- namedTable: the opaque table binding
-                 +- baseSchema: the expected Analytics schema encoded as Substrait types
+         +- FetchRel?
+             +- FilterRel?
+                 +- ReadRel
+                     +- namedTable: the opaque table binding
+                     +- baseSchema: the expected Analytics schema encoded as Substrait types
 ~~~
 
 This is a logical, pre-pushdown plan. The operator order is fixed: filtering is
-evaluated over the read schema, then projection is evaluated over the filter
-output. The offered `ReadRel` is a bare scan and does not contain `filter`,
+evaluated over the read schema, then the fetch keeps some of the filtered rows,
+then projection is evaluated over the fetch output. A projection keeps each
+row, so a query's LIMIT above its projection is offered as this fetch below
+it. The offered `ReadRel` is a bare scan and does not contain `filter`,
 `best_effort_filter`, or `projection` fields.
 
 The initial accepted remote shape is:
@@ -1115,20 +1118,22 @@ The initial accepted remote shape is:
 Plan
  +- RelRoot (remote output column names)
      +- ProjectRel? (outermost when present)
-         +- FilterRel?
-             +- ReadRel
-                 +- namedTable: the opaque table binding
-                 +- baseSchema: the expected Analytics schema encoded as Substrait types
+         +- FetchRel?
+             +- FilterRel?
+                 +- ReadRel
+                     +- namedTable: the opaque table binding
+                     +- baseSchema: the expected Analytics schema encoded as Substrait types
 ~~~
 
-Shipped filtering and projection remain explicit `FilterRel` and `ProjectRel`
-nodes. Substrait's `ReadRel.filter` and `ReadRel.projection` instead describe
-operations already embedded inside a scan. The common profile intentionally
-does not use those fields, because pushdown planning here means deciding
-whether a logical operator belongs to the remote or local plan. Mixing the two
-kinds of pushdown would obscure that placement and create two representations
-of the same operation. The Connector's remote query generator translates the
-complete remote tree into the Data Source-specific query.
+Shipped filtering, fetching, and projection remain explicit `FilterRel`,
+`FetchRel`, and `ProjectRel` nodes. Substrait's `ReadRel.filter` and
+`ReadRel.projection` instead describe operations already embedded inside a
+scan. The common profile intentionally does not use those fields, because
+pushdown planning here means deciding whether a logical operator belongs to the
+remote or local plan. Mixing the two kinds of pushdown would obscure that
+placement and create two representations of the same operation. The Connector's
+remote query generator translates the complete remote tree into the Data
+Source-specific query.
 
 The optional local plan of a planned result has the same operators over the
 remote output in place of the table read:
@@ -1138,15 +1143,18 @@ Plan
  +- expected_type_urls: urn:scalardb:analytics:substrait:remote-result-schema:v1
  +- RelRoot (offered output column names)
      +- ProjectRel? (outermost when present)
-         +- FilterRel?
-             +- ExtensionLeafRel (RemoteResult)
-                 +- detail: Any
-                     +- type_url: urn:scalardb:analytics:substrait:remote-result-schema:v1
-                     +- value: the remote output schema as a serialized NamedStruct
+         +- FetchRel?
+             +- FilterRel?
+                 +- ExtensionLeafRel (RemoteResult)
+                     +- detail: Any
+                         +- type_url: urn:scalardb:analytics:substrait:remote-result-schema:v1
+                         +- value: the remote output schema as a serialized NamedStruct
 ~~~
 
 The `RemoteResult` schema equals the remote plan's output schema, and column
-references in the local `FilterRel` and `ProjectRel` are positions in it. The
+references in the local `FilterRel` and `ProjectRel` are positions in it. A
+local `FetchRel` counts the rows of `RemoteResult` that the local `FilterRel`
+passes, in the order the remote output returns them. The
 Adapter replaces the leaf with the remote Arrow stream.
 
 A table's binding is the name path its
@@ -1164,13 +1172,22 @@ stop planning before a `PlannedPushdown` is constructed.
 
 Details of the shape:
 
-- Offered `FilterRel` and `ProjectRel` represent the logical work to preserve
-  across the remote and local plans. The initial `ProjectRel` subset uses direct
+- Offered `FilterRel`, `FetchRel`, and `ProjectRel` represent the logical work
+  to preserve across the remote and local plans. The initial `ProjectRel` subset uses direct
   field selections and an emit mapping. Project hints and common advanced
   fields are outside the initial profile.
 - Offered `ReadRel.filter`, `ReadRel.best_effort_filter`, and
   `ReadRel.projection` are outside the initial contract. Approximate filtering
   with an exact local filter is deferred.
+- `FetchRel` is a LIMIT and OFFSET without an ordering: it skips `offset_expr`
+  rows and returns at most `count_expr` of the rest, and any such rows satisfy
+  it. Each is a non-null `i64` literal; an unset `offset_expr` is zero and an
+  unset `count_expr` returns every row. A negative value is `invalid request`,
+  and an expression other than a literal, the deprecated `offset` and `count`
+  fields, and common and advanced fields are outside the contract. A fetch
+  runs remotely only when every operator below it does, because a fetch above
+  a local filter counts rows the filter later removes. A fetch with an
+  ordering (TopN) is outside the initial subset.
 - Column references in offered `FilterRel` and `ProjectRel` nodes are positions
   in the expected read schema (`base_schema`) for this fixed initial shape.
 - Column names in `root` and `base_schema` follow Substrait's depth-first order
@@ -1179,11 +1196,11 @@ Details of the shape:
   [extension declarations](#extension-declarations).
 
 A plan in the current common validation subset reads exactly one named table.
-The offered plan expresses logical operators as `FilterRel` and `ProjectRel`.
-The remote and local plans a connector returns have the structure in
-[Read request](#read-request) and keep explicit `FilterRel` and `ProjectRel`
-nodes, with the local operators above `RemoteResult`. Limit, aggregation, sort, TopN,
-and join remain outside the common validation subset until their end-to-end
+The offered plan expresses logical operators as `FilterRel`, `FetchRel`, and
+`ProjectRel`. The remote and local plans a connector returns have the structure
+in [Read request](#read-request) and keep explicit `FilterRel`, `FetchRel`, and
+`ProjectRel` nodes, with the local operators above `RemoteResult`. Aggregation,
+sort, TopN, and join remain outside the common validation subset until their end-to-end
 validation, execution, and adapter rewrite paths exist. Adding them does not
 add operator-specific planner methods: they become additional shapes inside a
 complete request.

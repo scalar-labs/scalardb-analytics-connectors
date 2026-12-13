@@ -411,7 +411,7 @@ bool TranslateFilter(const duckdb::Expression &filter, const duckdb::LogicalGet 
 }
 
 substrait::Plan OfferedPlan(const TableShape &shape, const std::vector<duckdb::idx_t> &columns,
-                            const std::vector<substrait::Expression> &conditions) {
+                            const std::vector<substrait::Expression> &conditions, const std::optional<Fetch> &fetch) {
 	substrait::Plan plan;
 	const char *uris[] = {COMPARISON_FUNCTIONS_URI, BOOLEAN_FUNCTIONS_URI, LOGICAL_TYPE_URN};
 	for (uint32_t i = 0; i < 3; i++) {
@@ -448,6 +448,16 @@ substrait::Plan OfferedPlan(const TableShape &shape, const std::vector<duckdb::i
 		}
 		*filter_rel.mutable_condition() = std::move(condition);
 		input = std::move(filter);
+	}
+	if (fetch) {
+		substrait::Rel fetched;
+		auto &fetch_rel = *fetched.mutable_fetch();
+		*fetch_rel.mutable_input() = std::move(input);
+		fetch_rel.mutable_offset_expr()->mutable_literal()->set_i64(static_cast<int64_t>(fetch->offset));
+		if (fetch->count) {
+			fetch_rel.mutable_count_expr()->mutable_literal()->set_i64(static_cast<int64_t>(*fetch->count));
+		}
+		input = std::move(fetched);
 	}
 
 	auto &root = *plan.add_relations()->mutable_root();

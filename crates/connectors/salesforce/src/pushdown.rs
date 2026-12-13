@@ -3,10 +3,10 @@
 //! implements the final remote plan.
 //!
 //! The SDK's initial decomposition reads every base field remotely and keeps
-//! the filter and projection local. Two rules then move work remotely: the
-//! conjuncts of the filter that SOQL evaluates with the offered meaning,
-//! leaving the others in a local filter, and a projection of plain fields
-//! once no local filter remains below it.
+//! the filter, fetch, and projection local. Two rules then move work
+//! remotely: the conjuncts of the filter that SOQL evaluates with the offered
+//! meaning, leaving the others in a local filter, and a projection of plain
+//! fields once no other local work remains below it. A fetch stays local.
 
 use analytics_types::{AnalyticsField, AnalyticsSchema, AnalyticsType};
 use connector_sdk::{
@@ -153,12 +153,22 @@ impl RewriteRule<PlanningFacts> for FilterPushdown {
         let Some(local) = plan.local_plan() else {
             return Ok(plan);
         };
-        let (project, filter) = match local.relation() {
+        let (project, relation) = match local.relation() {
             LogicalRelation::Project {
                 input,
                 expressions,
                 output_mapping,
             } => (Some((expressions, output_mapping)), input.as_ref()),
+            relation => (None, relation),
+        };
+        // A fetch above the filter stays local and keeps counting the rows
+        // both filters pass.
+        let (fetch, filter) = match relation {
+            LogicalRelation::Fetch {
+                input,
+                offset,
+                count,
+            } => (Some((*offset, *count)), input.as_ref()),
             relation => (None, relation),
         };
         let LogicalRelation::Filter { input, condition } = filter else {
@@ -187,6 +197,13 @@ impl RewriteRule<PlanningFacts> for FilterPushdown {
             local_relation = LogicalRelation::Filter {
                 input: Box::new(local_relation),
                 condition,
+            };
+        }
+        if let Some((offset, count)) = fetch {
+            local_relation = LogicalRelation::Fetch {
+                input: Box::new(local_relation),
+                offset,
+                count,
             };
         }
         if let Some((expressions, output_mapping)) = project {
