@@ -227,7 +227,9 @@ Not mapped: intervals, which only views can have; `variant`, whose typed
 scalars `Json` would turn into strings; `geography`, `geometry`, `void`, and
 the other types without an Analytics type. `timestamp_ntz` with 7 to 9
 fractional digits is out of the mapping's range. Text that is no type the
-connector reads is not mapped.
+connector reads is not mapped, and neither is a type nested deeper than 64
+levels (the column's type is level 1, and each element, key, value, or field
+one level below its parent), which the Java binding would refuse as well.
 
 Whether a string column has a collation is read from `full_data_type`,
 such as `string collate UTF8_LCASE`, because `information_schema.columns`

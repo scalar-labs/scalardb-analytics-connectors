@@ -2,6 +2,13 @@
 //! spells them, such as `decimal(10,2)`, `string collate UTF8_LCASE`, or
 //! `array<struct<a:int,`b c`:string>>`.
 
+/// The deepest type read, counting the type itself as level 1 and each
+/// array element, map key or value, and struct field as one level below the
+/// type that holds it. The reader recurses once per level, so a deeper type
+/// is no type rather than a risk of overflowing the stack. The limit is the
+/// Java binding's, which refuses an Analytics type nested deeper.
+pub(crate) const MAX_TYPE_DEPTH: usize = 64;
+
 /// One Databricks data type, read from its `full_data_type` text.
 ///
 /// The types the type mapping maps are distinguished; every other type keeps
@@ -70,8 +77,12 @@ impl DataType {
     /// `name:type`, its name a run of letters, digits, and underscores, or
     /// quoted with backticks, with a backtick inside doubled. A `string`,
     /// `varchar(n)`, or `char(n)` may name a collation with `collate <name>`.
+    /// A type nested deeper than [`MAX_TYPE_DEPTH`] levels is no type.
     pub(crate) fn parse(text: &str) -> Option<Self> {
-        let mut parser = Parser { rest: text };
+        let mut parser = Parser {
+            rest: text,
+            levels: 0,
+        };
         let data_type = parser.data_type()?;
         parser.skip_whitespace();
         parser.rest.is_empty().then_some(data_type)
@@ -81,6 +92,8 @@ impl DataType {
 /// A recursive-descent reader over the rest of a type's text.
 struct Parser<'a> {
     rest: &'a str,
+    /// The levels of the types being read, the one being read included.
+    levels: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -164,7 +177,18 @@ impl<'a> Parser<'a> {
         (!name.is_empty()).then(|| Some(name.to_owned()))
     }
 
+    /// Reads one type, one level below the type being read, if any.
     fn data_type(&mut self) -> Option<DataType> {
+        if self.levels == MAX_TYPE_DEPTH {
+            return None;
+        }
+        self.levels += 1;
+        let data_type = self.data_type_at_level();
+        self.levels -= 1;
+        data_type
+    }
+
+    fn data_type_at_level(&mut self) -> Option<DataType> {
         self.skip_whitespace();
         let start = self.rest;
         let name = self.word()?.to_ascii_lowercase();
@@ -351,6 +375,16 @@ impl<'a> Parser<'a> {
         let text = text.trim_end();
         (depth == 0 && !text.is_empty()).then(|| text.to_owned())
     }
+}
+
+/// `array<...<int>...>`, `levels` deep, counting the `int`.
+#[cfg(test)]
+pub(crate) fn nested_array(levels: usize) -> String {
+    format!(
+        "{}int{}",
+        "array<".repeat(levels - 1),
+        ">".repeat(levels - 1)
+    )
 }
 
 #[cfg(test)]
@@ -545,6 +579,50 @@ mod tests {
                 value: Box::new(DataType::Other("geography(4326)".to_owned())),
             }
         );
+    }
+
+    #[test]
+    fn a_type_nested_to_the_limit_is_read() {
+        let mut data_type = parse(&nested_array(MAX_TYPE_DEPTH));
+        let mut levels = 1;
+        while let DataType::Array(element) = data_type {
+            data_type = *element;
+            levels += 1;
+        }
+        assert_eq!(data_type, DataType::Int);
+        assert_eq!(levels, MAX_TYPE_DEPTH);
+
+        // Map keys and values and struct fields count as levels too.
+        let inner = nested_array(MAX_TYPE_DEPTH - 1);
+        assert!(DataType::parse(&format!("map<int,{inner}>")).is_some());
+        assert!(DataType::parse(&format!("map<{inner},int>")).is_some());
+        assert!(DataType::parse(&format!("struct<a:{inner}>")).is_some());
+    }
+
+    #[test]
+    fn a_type_nested_deeper_than_the_limit_is_no_type() {
+        let inner = nested_array(MAX_TYPE_DEPTH);
+        for text in [
+            nested_array(MAX_TYPE_DEPTH + 1),
+            format!("map<int,{inner}>"),
+            format!("map<{inner},int>"),
+            format!("struct<a:int,b:{inner}>"),
+        ] {
+            assert_eq!(DataType::parse(&text), None, "{text}");
+        }
+    }
+
+    /// Without the limit, reading this text recursed once per level and
+    /// overflowed the test thread's stack, aborting the process.
+    #[test]
+    fn a_very_deeply_nested_type_is_no_type() {
+        assert_eq!(DataType::parse(&nested_array(1_000_000)), None);
+        let text = format!(
+            "{}int{}",
+            "struct<a:map<int,".repeat(300_000),
+            ">>".repeat(300_000)
+        );
+        assert_eq!(DataType::parse(&text), None);
     }
 
     #[test]

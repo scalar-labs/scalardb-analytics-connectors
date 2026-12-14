@@ -76,6 +76,7 @@ pub(crate) fn map_type(data_type: &DataType) -> Result<AnalyticsType, Unsupporte
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::data_type::{MAX_TYPE_DEPTH, nested_array};
 
     fn mapped(text: &str) -> AnalyticsType {
         map_full_data_type(text).unwrap_or_else(|reason| panic!("`{text}`: {reason:?}"))
@@ -149,6 +150,26 @@ mod tests {
             mapped("struct<>"),
             AnalyticsType::Struct(StructType::new(Vec::new()))
         );
+    }
+
+    #[test]
+    fn a_type_nested_deeper_than_the_limit_is_unmapped() {
+        let mut analytics_type = mapped(&nested_array(MAX_TYPE_DEPTH));
+        let mut levels = 1;
+        while let AnalyticsType::Array(array) = analytics_type {
+            analytics_type = array.element_type().clone();
+            levels += 1;
+        }
+        assert_eq!(analytics_type, AnalyticsType::Int);
+        assert_eq!(levels, MAX_TYPE_DEPTH);
+
+        for levels in [MAX_TYPE_DEPTH + 1, 1_000_000] {
+            assert_eq!(
+                map_full_data_type(&nested_array(levels)),
+                Err(UnsupportedReason::NotMapped),
+                "{levels} levels"
+            );
+        }
     }
 
     #[test]
