@@ -364,9 +364,10 @@ warehouse ever holds a status or cancel request that long is to verify.
 
 The driver forgets a cancel that comes before it begins executing a
 statement. The connector therefore keeps a statement whose read was
-cancelled from being executed, and repeats a cancel the driver answers that
-way while it hands the statement to the driver, until the driver stops the
-execution.
+cancelled from being executed. A cancel the driver answers that way while
+the statement is being handed to it is repeated from a thread of its own,
+until the driver stops the execution or returns, so the cancel itself
+returns at once.
 
 The library's connection timeout does not limit opening a session, as the
 contract requires: the driver has no option for it, so opening a session
