@@ -21,9 +21,15 @@ use futures_core::Stream;
 
 use crate::{AdbcConnection, AdbcConnector, error::stream_fallback_error};
 
-/// How long a cancel waits before asking again a driver that has not yet
-/// begun executing the statement it was handed.
+/// How long the thread that resends a cancel first waits before asking
+/// again a driver that has not yet begun executing the statement it was
+/// handed. The wait doubles after each refusal, up to
+/// [`CANCEL_RETRY_MAX_INTERVAL`].
 const CANCEL_RETRY_INTERVAL: Duration = Duration::from_millis(1);
+
+/// The longest wait between two resent cancels, for a driver that refuses
+/// them through a long execute call.
+const CANCEL_RETRY_MAX_INTERVAL: Duration = Duration::from_millis(64);
 
 /// Creates a query stream without sending anything to the source.
 ///
@@ -218,43 +224,93 @@ impl<C> AdbcQueryCancelHandle<C> {
     /// cancellation is therefore recorded whatever such a driver answers, so
     /// that the statement is never executed. Once the statement is handed to
     /// the driver's execute call, the driver may not have begun executing it
-    /// yet; a cancel answered with `invalid state` is then sent again until
-    /// the driver accepts it or the execute call returns.
+    /// yet. A cancel answered with `invalid state` is then recorded, and a
+    /// thread of its own sends it again until the driver accepts it or the
+    /// execute call returns, so this method returns without waiting for the
+    /// driver.
     pub fn try_cancel(&self) -> Result<(), Error> {
-        loop {
-            let mut state = lock_state(&self.state)?;
-            match &*state {
-                QueryState::Pending(_)
-                | QueryState::Preparing(QueryPreparation::CreatingStatement) => {}
-                QueryState::Ready(execution) => execution.cancel()?,
-                QueryState::Preparing(QueryPreparation::CreatingReader(cancel_handle)) => {
-                    // Keep the state locked so stream cleanup cannot release
-                    // the statement while its native cancellation callback is
-                    // running.
-                    match cancel_handle.try_cancel() {
-                        Err(error) if error.status != Status::InvalidState => return Err(error),
-                        _ => {}
-                    }
-                }
-                QueryState::Preparing(QueryPreparation::Executing(cancel_handle)) => {
-                    match cancel_handle.try_cancel() {
-                        Err(error) if error.status == Status::InvalidState => {
-                            drop(state);
-                            thread::sleep(CANCEL_RETRY_INTERVAL);
-                            continue;
-                        }
-                        result => result?,
-                    }
-                }
-                QueryState::Reading(cancel_handle) => cancel_handle.try_cancel()?,
-                QueryState::Cancelled | QueryState::Finished => return Ok(()),
+        let mut state = lock_state(&self.state)?;
+        let mut resend = None;
+        match &*state {
+            QueryState::Pending(_) | QueryState::Preparing(QueryPreparation::CreatingStatement) => {
+                // No statement yet: recording the cancellation keeps one
+                // from being created.
             }
-            let retired = std::mem::replace(&mut *state, QueryState::Cancelled);
-            drop(state);
-            drop(retired);
-            return Ok(());
+            QueryState::Ready(execution) => execution.cancel()?,
+            QueryState::Preparing(QueryPreparation::CreatingReader(cancel_handle)) => {
+                // Keep the state locked so stream cleanup cannot release the
+                // statement while its native cancellation callback is
+                // running.
+                match cancel_handle.try_cancel() {
+                    Err(error) if error.status != Status::InvalidState => return Err(error),
+                    _ => {}
+                }
+            }
+            QueryState::Preparing(QueryPreparation::Executing(cancel_handle)) => {
+                match cancel_handle.try_cancel() {
+                    Err(error) if error.status == Status::InvalidState => {
+                        resend = Some(Arc::clone(cancel_handle));
+                    }
+                    result => result?,
+                }
+            }
+            QueryState::Reading(cancel_handle) => cancel_handle.try_cancel()?,
+            QueryState::Cancelled | QueryState::Finished => return Ok(()),
+        }
+        let retired = std::mem::replace(&mut *state, QueryState::Cancelled);
+        drop(state);
+        drop(retired);
+        match resend {
+            Some(cancel_handle) => resend_cancel(Arc::clone(&self.state), cancel_handle),
+            None => Ok(()),
         }
     }
+}
+
+/// Starts a thread that sends `cancel_handle`'s cancel again while the
+/// driver answers `invalid state`, until it accepts it or its execute call
+/// returns.
+///
+/// The cancellation is already recorded as `Cancelled`. The polling thread,
+/// which owns the statement during the execute call, replaces that state
+/// with `Finished` once the call returns, before it releases the statement.
+/// While the state stays `Cancelled`, the execute call is therefore still in
+/// progress; the thread keeps the state locked while it calls the driver, so
+/// the statement cannot be released during the callback.
+fn resend_cancel(
+    state: Arc<Mutex<QueryState>>,
+    cancel_handle: Arc<dyn CancelHandle>,
+) -> Result<(), Error> {
+    thread::Builder::new()
+        .name("adbc-cancel-resend".to_owned())
+        .spawn(move || {
+            let mut interval = CANCEL_RETRY_INTERVAL;
+            loop {
+                thread::sleep(interval);
+                let Ok(query_state) = state.lock() else {
+                    return;
+                };
+                if !matches!(*query_state, QueryState::Cancelled) {
+                    return;
+                }
+                match cancel_handle.try_cancel() {
+                    Err(error) if error.status == Status::InvalidState => {}
+                    _ => return,
+                }
+                drop(query_state);
+                interval = (interval * 2).min(CANCEL_RETRY_MAX_INTERVAL);
+            }
+        })
+        .map(drop)
+        .map_err(|error| {
+            Error::with_message_and_status(
+                format!(
+                    "the cancellation is recorded, but the thread that resends it to the driver \
+                     could not be started, so the statement may run to its end: {error}"
+                ),
+                Status::Internal,
+            )
+        })
 }
 
 impl<C: AdbcConnector> CancelHandle for AdbcQueryCancelHandle<C> {
