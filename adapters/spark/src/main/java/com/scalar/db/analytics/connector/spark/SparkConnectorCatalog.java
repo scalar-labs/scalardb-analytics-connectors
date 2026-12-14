@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
 import org.apache.spark.SparkContext;
 import org.apache.spark.scheduler.SparkListener;
@@ -76,6 +77,9 @@ public final class SparkConnectorCatalog implements TableCatalog, SupportsNamesp
    * ({@link SparkConnectorLibrary#get()}), and opens the Data Source. When this throws, Spark does
    * not keep the catalog, and its next use initializes it again.
    *
+   * <p>It warns of each secret connection option whose key {@code spark.redaction.regex} does not
+   * match, naming the key, since Spark shows such a value in its UI and event log.
+   *
    * @throws IllegalArgumentException if an option is invalid; the message names its key
    * @throws SparkConnectorException if the Data Source cannot be opened, such as for an unknown
    *     Connector or an invalid connection option
@@ -100,7 +104,14 @@ public final class SparkConnectorCatalog implements TableCatalog, SupportsNamesp
     try {
       // The driver's SparkContext, which exists since the library was initialized from its
       // configuration.
-      SparkContext.getOrCreate().addSparkListener(new CloseAtApplicationEnd(name, sessions));
+      SparkContext context = SparkContext.getOrCreate();
+      warnOfUnredactedSecrets(
+          name,
+          configuration,
+          context.getConf().get(
+              CatalogConfiguration.REDACTION_REGEX_KEY,
+              CatalogConfiguration.DEFAULT_REDACTION_REGEX));
+      context.addSparkListener(new CloseAtApplicationEnd(name, sessions));
     } catch (RuntimeException | Error e) {
       sessions.close();
       throw e;
@@ -109,6 +120,29 @@ public final class SparkConnectorCatalog implements TableCatalog, SupportsNamesp
     this.name = name;
     this.configuration = configuration;
     this.sessions = sessions;
+  }
+
+  private static void warnOfUnredactedSecrets(
+      String name, CatalogConfiguration configuration, String redactionRegex) {
+    Pattern redaction;
+    try {
+      redaction = Pattern.compile(redactionRegex);
+    } catch (PatternSyntaxException e) {
+      // Spark fails on such a pattern itself.
+      return;
+    }
+    for (String key :
+        configuration.unredactedSecretKeys(
+            name, SparkConnectorLibrary.get().staticInformation(), redaction)) {
+      logger.warn(
+          "{} holds a secret of Connector {}, but {} does not match its key, so Spark shows its"
+              + " value in its UI and event log; extend {} to match it when the application"
+              + " starts",
+          key,
+          configuration.connector,
+          CatalogConfiguration.REDACTION_REGEX_KEY,
+          CatalogConfiguration.REDACTION_REGEX_KEY);
+    }
   }
 
   @Override

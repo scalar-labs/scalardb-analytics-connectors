@@ -1,7 +1,15 @@
 package com.scalar.db.analytics.connector.spark;
 
+import java.io.StringWriter;
 import java.util.HashMap;
 import java.util.Map;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LoggerContext;
+import org.apache.logging.log4j.core.appender.WriterAppender;
+import org.apache.logging.log4j.core.config.Configuration;
+import org.apache.logging.log4j.core.config.Configurator;
+import org.apache.logging.log4j.core.layout.PatternLayout;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 
 /**
@@ -41,5 +49,29 @@ final class TestCatalogs {
     SparkConnectorCatalog catalog = new SparkConnectorCatalog();
     catalog.initialize(name, new CaseInsensitiveStringMap(options));
     return catalog;
+  }
+
+  /** Captures every log line from now on, the adapter's at DEBUG and the rest at INFO. */
+  static StringWriter captureLog() {
+    StringWriter log = new StringWriter();
+    LoggerContext context = (LoggerContext) LogManager.getContext(false);
+    Configuration configuration = context.getConfiguration();
+    WriterAppender appender =
+        WriterAppender.newBuilder()
+            .setName("capture")
+            .setTarget(log)
+            .setLayout(
+                PatternLayout.newBuilder()
+                    .withConfiguration(configuration)
+                    .withPattern("%p %c: %m%n%ex")
+                    .build())
+            .build();
+    appender.start();
+    configuration.addAppender(appender);
+    configuration.getRootLogger().addAppender(appender, Level.ALL, null);
+    context.updateLoggers();
+    Configurator.setRootLevel(Level.INFO);
+    Configurator.setLevel("com.scalar.db.analytics.connector", Level.DEBUG);
+    return log;
   }
 }

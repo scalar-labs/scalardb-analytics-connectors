@@ -123,11 +123,14 @@ error message, log line, `toString`, table property, or plan, and the binding
 erases the copies it passes to the library. Spark itself shows its
 configuration in the Environment tab of its UI, in event logs, and in the
 output of `SET`, with the values redacted whose keys match
-`spark.redaction.regex`; its default,
-`(?i)secret|password|token|access[.]?key`, matches options such as
-`option.password`. For a Connector option that holds a secret under another
-name (the library's static information says which options are secret),
-extend `spark.redaction.regex` when the application starts.
+`spark.redaction.regex`. Its default on Spark 4.0 and 4.1,
+`(?i)secret|password|token|access[.]?key|credential`, matches options such as
+`option.password` and `option.secret_access_key`, but not every secret: the
+Salesforce Connector's `private_key` is one it misses. The library's static
+information says which options are secret, and the catalog logs a warning
+naming the key of each secret option set that `spark.redaction.regex` does
+not match. Extend the regex when the application starts, such as with
+`|private_key`; the Spark configuration cannot change it later.
 
 A SQL user can define a catalog with `SET spark.sql.catalog.<name>...` and
 open a Data Source from the driver with any options, as with any Spark
@@ -318,7 +321,8 @@ that Spark's launcher passes on Java 17. They need no Docker.
     kinds with their messages, and every kind's name;
   - DDL refused and scans refused at analysis;
   - the token option in no message, stack trace, `toString`, property, Spark
-    output, or captured log line;
+    output, or captured log line, and the warning for a secret option that
+    `spark.redaction.regex` does not match;
   - requests on 8 threads at once while another blocks until its timeout;
   - the Data Source closed when the application ends, and a failed
     initialization tried again.

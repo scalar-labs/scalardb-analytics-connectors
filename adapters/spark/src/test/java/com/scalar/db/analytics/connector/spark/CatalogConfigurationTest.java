@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.junit.jupiter.api.Test;
 
@@ -96,5 +98,45 @@ class CatalogConfigurationTest {
         "CatalogConfiguration{connector=test, options=[label, token], connectionTimeout=PT30S,"
             + " metadataTimeout=PT1M}",
         text);
+  }
+
+  @Test
+  void secretOptionsWhoseKeysSparkDoesNotRedactAreNamed() {
+    // Two built-in connectors, each with a secret option; only the one handling "sf" counts.
+    String staticInformation =
+        "{\"static_information_version\":1,\"connectors\":["
+            + "{\"name\":\"pg\",\"connectors\":[\"postgresql\"],\"options\":["
+            + "{\"key\":\"private_key\",\"secret\":true}]},"
+            + "{\"name\":\"salesforce\",\"connectors\":[\"sf\"],\"options\":["
+            + "{\"key\":\"client_id\",\"secret\":false},"
+            + "{\"key\":\"client_secret\",\"secret\":true},"
+            + "{\"key\":\"private_key\",\"secret\":true},"
+            + "{\"key\":\"refresh_token\",\"secret\":true}]}]}";
+    Pattern sparkDefault = Pattern.compile(CatalogConfiguration.DEFAULT_REDACTION_REGEX);
+    CatalogConfiguration salesforce =
+        read(
+            "connector", "sf",
+            "option.client_id", "id",
+            "option.client_secret", "s",
+            "option.private_key", "k");
+    // client_secret matches "secret"; private_key matches nothing; refresh_token is not set.
+    assertEquals(
+        List.of("spark.sql.catalog.cat.option.private_key"),
+        salesforce.unredactedSecretKeys("cat", staticInformation, sparkDefault));
+    assertEquals(
+        List.of(),
+        salesforce.unredactedSecretKeys(
+            "cat", staticInformation, Pattern.compile(CatalogConfiguration.DEFAULT_REDACTION_REGEX
+                + "|private_key")));
+    assertEquals(
+        List.of(
+            "spark.sql.catalog.cat.option.client_secret",
+            "spark.sql.catalog.cat.option.private_key"),
+        salesforce.unredactedSecretKeys("cat", staticInformation, Pattern.compile("password")));
+    // A Connector the information does not hold has no secrets to name.
+    assertEquals(
+        List.of(),
+        read("connector", "other", "option.private_key", "k")
+            .unredactedSecretKeys("cat", staticInformation, sparkDefault));
   }
 }

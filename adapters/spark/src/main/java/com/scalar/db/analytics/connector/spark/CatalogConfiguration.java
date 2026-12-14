@@ -1,11 +1,17 @@
 package com.scalar.db.analytics.connector.spark;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import org.apache.spark.network.util.JavaUtils;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 
@@ -28,6 +34,13 @@ final class CatalogConfiguration {
 
   /** The key limiting each namespace list, table list, and table metadata request. */
   static final String METADATA_TIMEOUT_KEY = "metadataTimeout";
+
+  /** The Spark key whose pattern selects the configuration values Spark redacts. */
+  static final String REDACTION_REGEX_KEY = "spark.redaction.regex";
+
+  /** The default of {@value #REDACTION_REGEX_KEY} on Spark 4.0 and 4.1. */
+  static final String DEFAULT_REDACTION_REGEX =
+      "(?i)secret|password|token|access[.]?key|credential";
 
   static final Duration DEFAULT_CONNECTION_TIMEOUT = Duration.ofSeconds(30);
   static final Duration DEFAULT_METADATA_TIMEOUT = Duration.ofSeconds(60);
@@ -106,6 +119,41 @@ final class CatalogConfiguration {
               + " must be a positive time, such as 30s, 500ms, or a number of milliseconds");
     }
     return Duration.ofMillis(milliseconds.get());
+  }
+
+  /**
+   * Returns the full keys of the options set here that the Connector marks as secret in the
+   * library's static information but that {@code redaction}, Spark's {@value #REDACTION_REGEX_KEY},
+   * does not match. Spark redacts a configuration value when the pattern is found in its key, so
+   * Spark's UI Environment tab and event log show these options' values.
+   */
+  List<String> unredactedSecretKeys(String catalog, String staticInformation, Pattern redaction) {
+    JsonNode document;
+    try {
+      document = new ObjectMapper().readTree(staticInformation);
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException("the library's static information is not JSON", e);
+    }
+    List<String> keys = new ArrayList<>();
+    for (JsonNode builtIn : document.path("connectors")) {
+      boolean handles = false;
+      for (JsonNode handled : builtIn.path("connectors")) {
+        handles |= handled.asText().equals(connector);
+      }
+      if (!handles) {
+        continue;
+      }
+      for (JsonNode option : builtIn.path("options")) {
+        String key = option.path("key").asText();
+        String fullKey = fullKey(catalog, OPTION_PREFIX + key);
+        if (option.path("secret").asBoolean(false)
+            && options.containsKey(key)
+            && !redaction.matcher(fullKey).find()) {
+          keys.add(fullKey);
+        }
+      }
+    }
+    return keys;
   }
 
   private static String fullKey(String catalog, String key) {

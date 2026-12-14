@@ -11,13 +11,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
-import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.core.LoggerContext;
-import org.apache.logging.log4j.core.appender.WriterAppender;
-import org.apache.logging.log4j.core.config.Configuration;
-import org.apache.logging.log4j.core.config.Configurator;
-import org.apache.logging.log4j.core.layout.PatternLayout;
 import org.apache.spark.sql.connector.catalog.Identifier;
 import org.apache.spark.sql.connector.catalog.Table;
 import org.junit.jupiter.api.Test;
@@ -39,7 +32,7 @@ class CatalogSecretsTest {
             directory,
             TestCatalogs.sparkConf(
                 "cat", TestCatalogs.options("spark-secrets", "metadataTimeout", "1s")))) {
-      StringWriter log = captureLog();
+      StringWriter log = TestCatalogs.captureLog();
       List<String> shown = new ArrayList<>();
 
       shown.addAll(rows(spark, "SHOW NAMESPACES IN cat"));
@@ -108,29 +101,5 @@ class CatalogSecretsTest {
     StringWriter trace = new StringWriter();
     error.printStackTrace(new PrintWriter(trace));
     return error + "\n" + trace;
-  }
-
-  /** Captures every log line from now on, the adapter's at DEBUG and the rest at INFO. */
-  private static StringWriter captureLog() {
-    StringWriter log = new StringWriter();
-    LoggerContext context = (LoggerContext) LogManager.getContext(false);
-    Configuration configuration = context.getConfiguration();
-    WriterAppender appender =
-        WriterAppender.newBuilder()
-            .setName("capture")
-            .setTarget(log)
-            .setLayout(
-                PatternLayout.newBuilder()
-                    .withConfiguration(configuration)
-                    .withPattern("%p %c: %m%n%ex")
-                    .build())
-            .build();
-    appender.start();
-    configuration.addAppender(appender);
-    configuration.getRootLogger().addAppender(appender, Level.ALL, null);
-    context.updateLoggers();
-    Configurator.setRootLevel(Level.INFO);
-    Configurator.setLevel("com.scalar.db.analytics.connector", Level.DEBUG);
-    return log;
   }
 }
