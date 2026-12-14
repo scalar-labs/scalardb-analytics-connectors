@@ -103,6 +103,12 @@ for ((line, sparkVersion) in sparkLines) {
         add(test.runtimeOnlyConfigurationName, "org.junit.platform:junit-platform-launcher")
     }
 
+    // The tests capture Log4j's output through log4j-core, whose class files name annotations
+    // that are not on the classpath (bnd, SpotBugs); javac's classfile lint reports those.
+    tasks.named<JavaCompile>(test.compileJavaTaskName) {
+        options.compilerArgs.add("-Xlint:-classfile")
+    }
+
     val runtimeClasspath = configurations.getByName(main.runtimeClasspathConfigurationName)
     val jar = tasks.register<Jar>("jar$title") {
         description = "Assembles the adapter jar for Spark $line."
