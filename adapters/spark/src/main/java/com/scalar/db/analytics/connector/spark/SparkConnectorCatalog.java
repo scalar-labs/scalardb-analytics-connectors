@@ -44,9 +44,11 @@ import org.slf4j.LoggerFactory;
  * spark.sql.catalog.pg.option.host = ...
  * </pre>
  *
- * <p>A namespace is the Data Source's name path as it is, so {@code pg.shop.public.orders} is the
- * table {@code orders} of the namespace {@code [shop, public]}. Names are matched exactly, as the
- * connector contract's name filters match them.
+ * <p>A namespace is the Data Source's name path as it is: {@code pg.public.orders} is the table
+ * {@code orders} of the PostgreSQL schema {@code public}, and with a Connector whose namespaces
+ * have two names, {@code cat.test.public.orders} is the table {@code orders} of the namespace
+ * {@code [test, public]}. Names are matched exactly, as the connector contract's name filters
+ * match them.
  *
  * <p>The catalog opens its Data Source when Spark initializes it, and closes it when the Spark
  * application ends, since Spark never closes a catalog. Each request runs on a session of its own

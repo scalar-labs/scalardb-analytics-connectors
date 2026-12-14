@@ -89,9 +89,9 @@ spark.sql.catalog.pg.option.password   = ...
 ```
 
 ```sql
-SHOW NAMESPACES IN pg.shop;
-SHOW TABLES IN pg.shop.public;
-DESCRIBE TABLE pg.shop.public.orders;
+SHOW NAMESPACES IN pg;
+SHOW TABLES IN pg.public;
+DESCRIBE TABLE pg.public.orders;
 ```
 
 ### Catalog options
@@ -136,10 +136,13 @@ directories are not catalog options.
 
 ### Namespaces and tables
 
-- A namespace is the Data Source's name path as it is: in
-  `pg.shop.public.orders`, the namespace is `shop.public` and the table
-  `orders`. Spark's namespaces nest, so the root lists the first names
-  (`shop`), and each namespace lists the namespaces directly inside it.
+- A namespace is the Data Source's name path as it is. The PostgreSQL
+  Connector's namespaces are the schemas of the database it connects to, so
+  in `pg.public.orders` the namespace is `public` and the table `orders`; with
+  a Connector whose namespaces have two names, such as `[test, public]`, the
+  table is `cat.test.public.orders`. Spark's namespaces nest, so the root lists
+  the first names (`test`), and each namespace lists the namespaces directly
+  inside it (`test.public`).
 - Names are matched exactly as the Data Source spells them, as the connector
   contract's name filters do, with no case folding.
 - A range of namespaces or tables that the Connector could not read is not
@@ -192,7 +195,7 @@ whose message says what the catalog was doing and the error's kind as the
 contract names it, as the DuckDB adapter's messages do:
 
 ```text
-ScalarDB Analytics could not read the table metadata of shop.public.orders in catalog pg: connection: ... (Data Source code 08006)
+ScalarDB Analytics could not read the table metadata of public.orders in catalog pg: connection: ... (Data Source code 08006)
 ```
 
 Its cause is the binding's `ConnectorException`, with the kind, whether the
