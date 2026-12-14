@@ -57,4 +57,13 @@ public final class MetadataValues {
         new SourceMetadata("test", "{}"),
         Instant.EPOCH);
   }
+
+  public static NamespaceEntry namespace(String... names) {
+    return new NamespaceEntry.Item(List.of(names));
+  }
+
+  /** A namespace range that could not be read, with a reason as a source would give it. */
+  public static NamespaceEntry unreadableNamespaces(String... scope) {
+    return new NamespaceEntry.Unreadable(List.of(scope), "no privilege on " + List.of(scope));
+  }
 }

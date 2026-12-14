@@ -358,7 +358,7 @@ public final class SparkConnectorCatalog implements TableCatalog, SupportsNamesp
    * be. Spark's namespaces include every prefix of a namespace, since Spark requires the parents of
    * an object to exist.
    */
-  private static final class Namespaces {
+  static final class Namespaces {
     private final List<List<String>> items = new ArrayList<>();
     private final List<List<String>> unreadable = new ArrayList<>();
 
