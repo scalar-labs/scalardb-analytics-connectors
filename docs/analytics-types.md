@@ -224,7 +224,8 @@ Engine's comparison differs from the type's ([Comparison](#comparison)):
 The table must be complete. The library and its adapters are updated
 together, so an adapter never receives a type missing from its table. The
 DuckDB adapter's complete table is in its
-[README](../adapters/duckdb/README.md#type-mapping). Everything else, such as precision and scale, timestamp unit and time
+[README](../adapters/duckdb/README.md#type-mapping), and the Spark adapter's
+in [its README](../adapters/spark/README.md#type-mapping). Everything else, such as precision and scale, timestamp unit and time
 zone, nullability, and nesting, is carried by the Arrow schema.
 
 ### Unexpected types
