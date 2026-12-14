@@ -1,11 +1,13 @@
 package com.scalar.db.analytics.connector.spark;
 
 import static com.scalar.db.analytics.connector.MetadataValues.array;
+import static com.scalar.db.analytics.connector.MetadataValues.column;
 import static com.scalar.db.analytics.connector.MetadataValues.decimal;
 import static com.scalar.db.analytics.connector.MetadataValues.enumeration;
 import static com.scalar.db.analytics.connector.MetadataValues.field;
 import static com.scalar.db.analytics.connector.MetadataValues.map;
 import static com.scalar.db.analytics.connector.MetadataValues.struct;
+import static com.scalar.db.analytics.connector.MetadataValues.table;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.scalar.db.analytics.connector.AnalyticsType;
@@ -110,5 +112,24 @@ class SparkTypesTest {
         Optional.empty(),
         SparkTypes.of(
             struct(field("a", AnalyticsType.INT, true), field("b", decimal(50, 2), true))));
+  }
+
+  @Test
+  void aColumnWithoutASparkTypeIsLeftOutAndNamed() {
+    ConnectorTable table =
+        new ConnectorTable(
+            "cat.test.public.wide",
+            table(
+                List.of("test", "public", "wide"),
+                column("id", 1, AnalyticsType.BIG_INT),
+                column("wide", 2, decimal(50, 2)),
+                column("nested", 3, array(decimal(50, 2), true))));
+    assertEquals(
+        DataTypes.createStructType(
+            List.of(DataTypes.createStructField("id", DataTypes.LongType, true))),
+        table.schema());
+    assertEquals(
+        "wide (DECIMAL(50, 2) has no Spark type), nested (ARRAY<DECIMAL(50, 2)> has no Spark type)",
+        table.properties().get(ConnectorTable.OMITTED_COLUMNS));
   }
 }

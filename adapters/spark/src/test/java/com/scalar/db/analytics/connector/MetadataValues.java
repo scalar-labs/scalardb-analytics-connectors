@@ -1,5 +1,6 @@
 package com.scalar.db.analytics.connector;
 
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -32,5 +33,28 @@ public final class MetadataValues {
 
   public static AnalyticsType enumeration(String... members) {
     return new AnalyticsType.EnumType(List.of(members));
+  }
+
+  /** A column of a mapped type, named as its Data Source type. */
+  public static Column column(String name, int ordinal, AnalyticsType type) {
+    return new Column(
+        name, ordinal, true, new Reported.NotOffered<>(), new ColumnType.Mapped(name, type));
+  }
+
+  /** A complete table of the test Connector with these columns. */
+  public static TableRecord.Read table(List<String> names, Column... columns) {
+    return new TableRecord.Read(
+        names,
+        true,
+        new TableMetadata(
+            names,
+            TableKind.TABLE,
+            null,
+            new Reported.NotOffered<>(),
+            List.of(columns),
+            false,
+            new Reported.NotOffered<>()),
+        new SourceMetadata("test", "{}"),
+        Instant.EPOCH);
   }
 }
