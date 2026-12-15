@@ -10,9 +10,8 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import org.apache.arrow.c.ArrowArrayStream;
 import org.apache.arrow.c.Data;
@@ -41,12 +40,7 @@ final class ConnectorPartitionReader implements PartitionReader<ColumnarBatch> {
   /** How often the monitor checks whether Spark killed a reading task. */
   static final long MONITOR_INTERVAL_MILLISECONDS = 100;
 
-  private static final ScheduledExecutorService MONITOR =
-      Executors.newSingleThreadScheduledExecutor(task -> {
-        Thread thread = new Thread(task, "scalardb-analytics-read-monitor");
-        thread.setDaemon(true);
-        return thread;
-      });
+  private static final ScheduledThreadPoolExecutor MONITOR = monitor();
 
   private final ConnectorReaderFactory factory;
 
@@ -131,6 +125,25 @@ final class ConnectorPartitionReader implements PartitionReader<ColumnarBatch> {
       closeOpened(e);
       throw e;
     }
+  }
+
+  private static ScheduledThreadPoolExecutor monitor() {
+    ScheduledThreadPoolExecutor monitor =
+        new ScheduledThreadPoolExecutor(
+            1,
+            task -> {
+              Thread thread = new Thread(task, "scalardb-analytics-read-monitor");
+              thread.setDaemon(true);
+              return thread;
+            });
+    // A closed read's check leaves the monitor when the read closes, not at its next run.
+    monitor.setRemoveOnCancelPolicy(true);
+    return monitor;
+  }
+
+  /** The reads the monitor checks: those open in a Spark task. */
+  static int monitoredReads() {
+    return MONITOR.getQueue().size();
   }
 
   private String action() {

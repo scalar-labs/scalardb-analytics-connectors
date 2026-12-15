@@ -19,7 +19,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.apache.spark.sql.Row;
+import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.util.ArrowUtils;
+import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -62,6 +64,8 @@ class ReadBehaviorsTest {
     }
     assertEquals(List.of(), new ArrayList<>(ArrowUtils.rootAllocator().getChildAllocators()));
     assertEquals(0, ArrowUtils.rootAllocator().getAllocatedMemory());
+    // And the cancel monitor no longer checks it.
+    assertEquals(0, ConnectorPartitionReader.monitoredReads());
   }
 
   private static List<Row> rows(String sql) {
@@ -186,6 +190,34 @@ class ReadBehaviorsTest {
     }
     // The application goes on reading.
     assertEquals(2L, rows("SELECT count(*) FROM b.batches.`2`").get(0).getLong(0));
+  }
+
+  /**
+   * A reader that fails while it opens, here on a remote execution that cannot be restored, closes
+   * what it opened, down to its allocator, and throws the library's error.
+   */
+  @Test
+  void aReaderThatFailsToOpenClosesWhatItOpened() {
+    // The catalog initializes the library, as on an executor of a cluster.
+    spark.session.sessionState().catalogManager().catalog("b");
+    ConnectorReaderFactory factory =
+        new ConnectorReaderFactory(
+            "b",
+            "b.x.broken",
+            CatalogConfiguration.read(
+                "b", new CaseInsensitiveStringMap(TestCatalogs.options("spark-behaviors"))),
+            List.of(),
+            new StructType());
+    SparkConnectorException error =
+        assertThrows(
+            SparkConnectorException.class,
+            () ->
+                factory.createColumnarReader(
+                    new ConnectorScan.RemoteReadPartition(new byte[] {1, 2, 3})));
+    assertTrue(
+        error.getMessage().startsWith("ScalarDB Analytics could not read b.x.broken in catalog b:"),
+        error.getMessage());
+    assertEquals(List.of(), new ArrayList<>(ArrowUtils.rootAllocator().getChildAllocators()));
   }
 
   @Test

@@ -25,8 +25,10 @@ import org.apache.spark.sql.connector.expressions.LiteralValue;
 import org.apache.spark.sql.connector.expressions.filter.Predicate;
 import org.apache.spark.sql.connector.read.Scan;
 import org.apache.spark.sql.connector.read.ScanBuilder;
+import org.apache.spark.sql.connector.read.SupportsPushDownRequiredColumns;
 import org.apache.spark.sql.connector.read.SupportsPushDownV2Filters;
 import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.util.ArrowUtils;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.apache.spark.unsafe.types.CalendarInterval;
@@ -256,7 +258,15 @@ class ReadValuesTest {
                   failing
                 }));
     assertArrayEquals(new Predicate[] {offered}, filters.pushedPredicates());
+    // The columns Spark needs, each with its whole type, also when Spark needs part of a struct.
+    ((SupportsPushDownRequiredColumns) builder)
+        .pruneColumns(new StructType().add("txt", DataTypes.StringType).add("st", new StructType()));
     Scan scan = builder.build();
+    StructType table = spark.session.table("cat.test.public.values").schema();
+    assertEquals(
+        new StructType(
+            new org.apache.spark.sql.types.StructField[] {table.apply("txt"), table.apply("st")}),
+        scan.readSchema());
     assertEquals("ScalarDBAnalyticsScan cat.test.public.values (not planned)", scan.toString());
     // The test Connector leaves the filter to a local plan, so the scan reads the whole table.
     assertEquals(
