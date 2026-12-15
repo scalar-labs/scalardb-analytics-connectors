@@ -143,10 +143,12 @@
     "unixodbc": {
       "kind": "prebuilt",
       "version": "2.3.14",
+      "revision": 1,
       "lib": ["libodbc.so.2", "libodbcinst.so.2"],
       "artifacts": {
-        "linux_amd64": "sha256-831I6CgQElkXhtnC02xRhPRRPXRPWV29DNGXQaE4QK8=",
-        "linux_arm64": "sha256-nmem2SaM92GpFfrU7w5basH6CDudmC5A9zUJnYmY0fI="
+        "osx_arm64": "sha256-Pkt0NJo7jxZN2gNDsvgcJMgSutn9ev77VT9s8tDU2C8=",
+        "linux_amd64": "sha256-xlxzsv9HM+MZkIE3wO1Jm3cIdNrm05n5IXSKRoP9KRc=",
+        "linux_arm64": "sha256-4K5Ox5i7Oan3B+ka9B6ZbGjayYcgt98o6uelTvXsswM="
       }
     }
   }
