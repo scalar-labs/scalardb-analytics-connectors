@@ -326,6 +326,21 @@ class PredicatesTest {
     assertEquals(
         Optional.empty(),
         notOffered(predicate("=", column("u32"), literal(4_294_967_296L, DataTypes.LongType))));
+    // Just outside each range, on both sides.
+    assertEquals(
+        Optional.empty(),
+        notOffered(predicate("=", column("u16"), literal(65_536, DataTypes.IntegerType))));
+    assertEquals(
+        Optional.empty(),
+        notOffered(predicate("=", column("u16"), literal(-1, DataTypes.IntegerType))));
+    assertEquals(
+        Optional.empty(),
+        notOffered(predicate("=", column("u32"), literal(-1L, DataTypes.LongType))));
+    assertEquals(
+        Optional.empty(),
+        notOffered(
+            predicate(
+                "=", column("u64"), literal(Decimal.apply(-1), DataTypes.createDecimalType(20, 0)))));
     assertEquals(
         Optional.empty(),
         notOffered(
@@ -420,6 +435,8 @@ class PredicatesTest {
       predicate(
           "=", column("neg"), literal(Decimal.apply(105000), DataTypes.createDecimalType(12, 0))),
       predicate("=", column("arr"), column("arr")),
+      // Two columns of a type without comparisons, which needs no literal.
+      predicate("=", column("tz"), column("tz")),
       // A literal of another type than the column's, which Spark would have cast.
       predicate("=", column("i32"), literal(42L, DataTypes.LongType)),
       predicate(
