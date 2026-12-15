@@ -307,7 +307,7 @@ statistics; those are not planned.
   filters the adopted request applies and the columns it reads:
 
   ```text
-  ScalarDBAnalyticsScan pg.public.orders PushedPredicates: [amount > 100, status = 'open'], ReadColumns: [id, amount]
+  ScalarDBAnalyticsScan pg.public.orders PushedPredicates: [amount > 100, status = 'open'], ReadColumns: [id, amount, status]
   ```
 
   `WholeTable` marks the third request. Spark asks the scan builder which
