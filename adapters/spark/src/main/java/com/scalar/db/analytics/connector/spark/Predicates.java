@@ -98,13 +98,11 @@ final class Predicates {
         return nullSafeEqual(children[0], children[1]);
       case "IN":
         {
-          // `x IN (a, b)` is `x = a OR x = b`; a null among the values makes a row that matches
-          // none of them null rather than false, which the OR would not.
+          // `x IN (a, b)` is `x = a OR x = b`. A null among the values makes a row that matches
+          // none of them null rather than false, but a comparison with null is not offered, so
+          // neither is such an IN.
           Optional<Expression> result = Optional.empty();
           for (int i = 1; i < children.length; i++) {
-            if (isNullLiteral(children[i])) {
-              return Optional.empty();
-            }
             Optional<Expression> equal = comparison(Function.EQUAL, children[0], children[i]);
             if (equal.isEmpty()) {
               return Optional.empty();
