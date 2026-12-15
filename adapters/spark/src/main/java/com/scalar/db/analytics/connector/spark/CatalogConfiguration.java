@@ -3,6 +3,7 @@ package com.scalar.db.analytics.connector.spark;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.Serializable;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -17,12 +18,15 @@ import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 
 /**
  * The options of one catalog, which Spark passes from the keys {@code spark.sql.catalog.<name>.*}:
- * the Connector, its connection options, and the timeouts of the catalog's requests.
+ * the Connector, its connection options, and the timeouts of the catalog's requests and reads.
  *
  * <p>Connection option values may be credentials, so they appear in no message and no {@link
- * #toString()}: errors name the key.
+ * #toString()}: errors name the key. The configuration is serializable because reads carry it to
+ * Spark's executors, which open the Data Source with it.
  */
-final class CatalogConfiguration {
+final class CatalogConfiguration implements Serializable {
+  private static final long serialVersionUID = 1L;
+
   /** The key naming the Connector. */
   static final String CONNECTOR_KEY = "connector";
 
@@ -35,6 +39,9 @@ final class CatalogConfiguration {
   /** The key limiting each namespace list, table list, and table metadata request. */
   static final String METADATA_TIMEOUT_KEY = "metadataTimeout";
 
+  /** The key limiting each read, from its first pull until its stream ends. */
+  static final String READ_TIMEOUT_KEY = "readTimeout";
+
   /** The Spark key whose pattern selects the configuration values Spark redacts. */
   static final String REDACTION_REGEX_KEY = "spark.redaction.regex";
 
@@ -44,6 +51,7 @@ final class CatalogConfiguration {
 
   static final Duration DEFAULT_CONNECTION_TIMEOUT = Duration.ofSeconds(30);
   static final Duration DEFAULT_METADATA_TIMEOUT = Duration.ofSeconds(60);
+  static final Duration DEFAULT_READ_TIMEOUT = Duration.ofHours(24);
 
   final String connector;
 
@@ -52,16 +60,19 @@ final class CatalogConfiguration {
 
   final Duration connectionTimeout;
   final Duration metadataTimeout;
+  final Duration readTimeout;
 
   private CatalogConfiguration(
       String connector,
       Map<String, String> options,
       Duration connectionTimeout,
-      Duration metadataTimeout) {
+      Duration metadataTimeout,
+      Duration readTimeout) {
     this.connector = connector;
     this.options = options;
     this.connectionTimeout = connectionTimeout;
     this.metadataTimeout = metadataTimeout;
+    this.readTimeout = readTimeout;
   }
 
   /**
@@ -75,6 +86,7 @@ final class CatalogConfiguration {
     Map<String, String> options = new LinkedHashMap<>();
     Duration connectionTimeout = DEFAULT_CONNECTION_TIMEOUT;
     Duration metadataTimeout = DEFAULT_METADATA_TIMEOUT;
+    Duration readTimeout = DEFAULT_READ_TIMEOUT;
     // The case-sensitive map keeps each option's name as the configuration spells it; the
     // catalog's own keys match in any case, as Spark's configuration keys do.
     for (Map.Entry<String, String> entry : configuration.asCaseSensitiveMap().entrySet()) {
@@ -86,6 +98,8 @@ final class CatalogConfiguration {
         connectionTimeout = timeout(catalog, key, value);
       } else if (key.equalsIgnoreCase(METADATA_TIMEOUT_KEY)) {
         metadataTimeout = timeout(catalog, key, value);
+      } else if (key.equalsIgnoreCase(READ_TIMEOUT_KEY)) {
+        readTimeout = timeout(catalog, key, value);
       } else if (key.regionMatches(true, 0, OPTION_PREFIX, 0, OPTION_PREFIX.length())
           && key.length() > OPTION_PREFIX.length()) {
         options.put(key.substring(OPTION_PREFIX.length()), value);
@@ -102,7 +116,11 @@ final class CatalogConfiguration {
           fullKey(catalog, CONNECTOR_KEY) + " must name the Connector of the catalog");
     }
     return new CatalogConfiguration(
-        connector, Collections.unmodifiableMap(options), connectionTimeout, metadataTimeout);
+        connector,
+        Collections.unmodifiableMap(options),
+        connectionTimeout,
+        metadataTimeout,
+        readTimeout);
   }
 
   /** Reads a positive time, such as {@code 30s}, {@code 500ms}, or a number of milliseconds. */
@@ -171,6 +189,8 @@ final class CatalogConfiguration {
         + connectionTimeout
         + ", metadataTimeout="
         + metadataTimeout
+        + ", readTimeout="
+        + readTimeout
         + "}";
   }
 }

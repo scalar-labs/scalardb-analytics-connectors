@@ -4,6 +4,7 @@ import com.scalar.db.analytics.connector.ConnectorException;
 import com.scalar.db.analytics.connector.DataSource;
 import com.scalar.db.analytics.connector.NameFilter;
 import com.scalar.db.analytics.connector.NamespaceEntry;
+import com.scalar.db.analytics.connector.PushdownResult;
 import com.scalar.db.analytics.connector.Session;
 import com.scalar.db.analytics.connector.TableEntry;
 import com.scalar.db.analytics.connector.TableRecord;
@@ -57,8 +58,12 @@ import org.slf4j.LoggerFactory;
  * call is one request to the Data Source, or two when a list comes back empty and the catalog
  * checks that the namespace exists.
  *
+ * <p>Its tables are read with complete pushdown ({@link ConnectorScanBuilder}): the catalog plans
+ * each read on a session of its pool, and Spark's executors open the Data Source themselves with
+ * the catalog's options, which reads carry to them.
+ *
  * <p>Connection option values may be credentials; the catalog writes none to a message, log,
- * {@code toString}, or table property.
+ * {@code toString}, table property, or plan description.
  */
 public final class SparkConnectorCatalog implements TableCatalog, SupportsNamespaces {
   private static final Logger logger = LoggerFactory.getLogger(SparkConnectorCatalog.class);
@@ -232,7 +237,7 @@ public final class SparkConnectorCatalog implements TableCatalog, SupportsNamesp
     switch (record.kind()) {
       case COMPLETE:
       case INCOMPLETE:
-        return new ConnectorTable(name + "." + quote(names), (TableRecord.Read) record);
+        return new ConnectorTable(this, name + "." + quote(names), (TableRecord.Read) record);
       case DOES_NOT_EXIST:
         throw new NoSuchTableException(identifier);
       case PERMISSION_DENIED:
@@ -310,6 +315,21 @@ public final class SparkConnectorCatalog implements TableCatalog, SupportsNamesp
   private UnsupportedOperationException readOnly(String what) {
     return new UnsupportedOperationException(
         "ScalarDB Analytics catalog " + name + " is read-only: it cannot " + what);
+  }
+
+  /**
+   * Plans one offered plan of a read of {@code table} on a session of the pool. The caller closes
+   * a planned result's remote execution.
+   *
+   * @throws SparkConnectorException if planning fails
+   */
+  PushdownResult planPushdown(String table, byte[] offeredPlan) {
+    return request("plan a read of " + table, session -> session.planPushdown(offeredPlan));
+  }
+
+  /** The catalog's options, which reads carry to the executors. */
+  CatalogConfiguration configuration() {
+    return configuration;
   }
 
   /** Runs one request on a session of the pool, reporting a library error with its action. */

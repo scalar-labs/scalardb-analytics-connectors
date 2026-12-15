@@ -96,7 +96,7 @@ class CatalogConfigurationTest {
     assertFalse(text.contains(TestCatalogs.TOKEN), text);
     assertEquals(
         "CatalogConfiguration{connector=test, options=[label, token], connectionTimeout=PT30S,"
-            + " metadataTimeout=PT1M}",
+            + " metadataTimeout=PT1M, readTimeout=PT24H}",
         text);
   }
 

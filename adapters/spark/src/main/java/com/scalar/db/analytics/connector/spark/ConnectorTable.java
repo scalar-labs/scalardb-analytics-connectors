@@ -11,12 +11,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import org.apache.spark.sql.connector.catalog.Table;
+import org.apache.spark.sql.connector.catalog.SupportsRead;
 import org.apache.spark.sql.connector.catalog.TableCapability;
+import org.apache.spark.sql.connector.read.ScanBuilder;
 import org.apache.spark.sql.types.DataType;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType;
+import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 
 /**
  * A table of a Data Source, with the schema its table metadata gives it.
@@ -26,10 +28,10 @@ import org.apache.spark.sql.types.StructType;
  * columns" in the Analytics types): an unsupported column, a column whose type was not read, or an
  * Analytics type that has no Spark type. The property {@value #OMITTED_COLUMNS} names them.
  *
- * <p>The table has no capabilities yet, so Spark refuses to read or write it while analyzing the
- * query; reading follows in a later change.
+ * <p>The table can be read ({@link ConnectorScanBuilder}), not written: Spark refuses writes
+ * while analyzing the query.
  */
-final class ConnectorTable implements Table {
+final class ConnectorTable implements SupportsRead {
   /** The property naming the source's kind of the table: TABLE, VIEW, EXTERNAL, or its own term. */
   static final String TABLE_KIND = "scalardb.analytics.table_kind";
 
@@ -43,25 +45,32 @@ final class ConnectorTable implements Table {
   /** The property naming the columns left out of the schema and why, when there are any. */
   static final String OMITTED_COLUMNS = "scalardb.analytics.omitted_columns";
 
+  private final SparkConnectorCatalog catalog;
   private final String name;
+  private final TableMetadata metadata;
+  private final List<BaseColumn> base;
   private final StructType schema;
   private final Map<String, String> properties;
 
   /**
+   * @param catalog the catalog that reads the table
    * @param name the table's name in Spark, with its catalog
    * @param record a table that was read, completely or not
    */
-  ConnectorTable(String name, TableRecord.Read record) {
+  ConnectorTable(SparkConnectorCatalog catalog, String name, TableRecord.Read record) {
+    this.catalog = catalog;
     this.name = name;
-    TableMetadata metadata = record.tableMetadata();
+    this.metadata = record.tableMetadata();
+    this.base = BaseColumn.of(metadata);
     List<StructField> fields = new ArrayList<>();
+    for (BaseColumn column : base) {
+      column.sparkType.ifPresent(
+          type -> fields.add(DataTypes.createStructField(column.name, type, column.nullable)));
+    }
     List<String> omitted = new ArrayList<>();
     // The binding returns the columns in ordinal order.
     for (Column column : metadata.columns()) {
-      Optional<DataType> type = sparkType(column.type());
-      if (type.isPresent()) {
-        fields.add(DataTypes.createStructField(column.name(), type.get(), column.isNullable()));
-      } else {
+      if (sparkType(column.type()).isEmpty()) {
         omitted.add(column.name() + " (" + whyOmitted(column.type()) + ")");
       }
     }
@@ -129,10 +138,16 @@ final class ConnectorTable implements Table {
     return properties;
   }
 
-  /** None until reads are supported, so that Spark refuses to scan the table. */
+  /** Batch reads only, so that Spark refuses writes and streams. */
   @Override
   public Set<TableCapability> capabilities() {
-    return Collections.emptySet();
+    return Collections.singleton(TableCapability.BATCH_READ);
+  }
+
+  /** Starts a scan; Spark's options for it, such as {@code DataFrameReader}'s, are unused. */
+  @Override
+  public ScanBuilder newScanBuilder(CaseInsensitiveStringMap options) {
+    return new ConnectorScanBuilder(catalog, name, metadata.table(), base, schema);
   }
 
   @Override

@@ -9,12 +9,14 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.spark.sql.AnalysisException;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.connector.catalog.Column;
 import org.apache.spark.sql.connector.catalog.Identifier;
 import org.apache.spark.sql.connector.catalog.Table;
+import org.apache.spark.sql.connector.catalog.TableCapability;
 import org.apache.spark.sql.connector.expressions.Transform;
 import org.apache.spark.sql.types.DataType;
 import org.apache.spark.sql.types.DataTypes;
@@ -109,7 +111,7 @@ class CatalogTablesTest {
     assertEquals(
         Map.of(ConnectorTable.TABLE_KIND, "TABLE", ConnectorTable.COMPLETE, "true"),
         values.properties());
-    assertTrue(values.capabilities().isEmpty());
+    assertEquals(Set.of(TableCapability.BATCH_READ), values.capabilities());
 
     // Spark describes every type, including intervals.
     List<String> described =
@@ -224,16 +226,25 @@ class CatalogTablesTest {
         NoSuchTableException.class, () -> catalog.loadTable(table("test", "public", "ORDERS")));
   }
 
-  /** Reading follows in a later change: Spark refuses the scan while analyzing the query. */
+  /**
+   * The test Connector plans no read of {@code orders}, so Spark's planning of a query of it fails
+   * with the adapter's message rather than reading anything else.
+   */
   @Test
-  void aTableIsNotReadYet() {
-    AnalysisException refused =
-        assertThrows(
-            AnalysisException.class,
-            () -> spark.session.sql("SELECT * FROM cat.test.public.orders"));
-    assertEquals("UNSUPPORTED_FEATURE.TABLE_OPERATION", refused.getCondition());
+  void aTableTheConnectorCannotReadFailsClearly() {
+    // Spark builds a scan for DESCRIBE TABLE EXTENDED, to ask for statistics, but never plans it.
     assertTrue(
-        refused.getMessage().contains("does not support batch scan"), refused.getMessage());
+        spark.session.sql("DESCRIBE TABLE EXTENDED cat.test.public.orders").collectAsList().size()
+            > 0);
+    SparkConnectorException refused =
+        assertThrows(
+            SparkConnectorException.class,
+            () -> spark.session.sql("SELECT id FROM cat.test.public.orders WHERE id > 1").collect());
+    assertEquals(
+        "ScalarDB Analytics could not plan a complete read of cat.test.public.orders in catalog"
+            + " cat: the Connector left part of every request to a local plan or could not plan"
+            + " it, and the Spark adapter does not run local plans yet",
+        refused.getMessage());
   }
 
   @Test
