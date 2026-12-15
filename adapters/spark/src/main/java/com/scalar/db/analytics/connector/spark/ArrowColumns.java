@@ -328,7 +328,8 @@ final class ArrowColumns {
 
   /**
    * A column the adapter reads itself. Its nulls are the Arrow vector's; it reads only what its
-   * Spark type needs, and refuses the other accessors.
+   * Spark type needs, and refuses the other accessors. An accessor that returns an object returns
+   * null for a null slot, as {@link ColumnVector} requires.
    */
   private abstract static class AdaptedColumn extends ColumnVector {
     final ValueVector arrow;
@@ -465,6 +466,9 @@ final class ArrowColumns {
 
     @Override
     public org.apache.spark.sql.types.Decimal getDecimal(int rowId, int precision, int scale) {
+      if (arrow.isNull(rowId)) {
+        return null;
+      }
       long value = data(64).getLong(8L * rowId);
       return value >= 0
           ? org.apache.spark.sql.types.Decimal.apply(value, precision, scale)
@@ -491,6 +495,9 @@ final class ArrowColumns {
 
     @Override
     public org.apache.spark.sql.types.Decimal getDecimal(int rowId, int precision, int scale) {
+      if (arrow.isNull(rowId)) {
+        return null;
+      }
       ArrowBuf data = ((BaseFixedWidthVector) arrow).getDataBuffer();
       long offset = (long) width * rowId;
       if (width <= 8 && arrowScale == scale) {
@@ -526,6 +533,9 @@ final class ArrowColumns {
 
     @Override
     public UTF8String getUTF8String(int rowId) {
+      if (arrow.isNull(rowId)) {
+        return null;
+      }
       return UTF8String.fromString(format(((TimeMicroVector) arrow).get(rowId)));
     }
   }
@@ -563,6 +573,9 @@ final class ArrowColumns {
 
     @Override
     public ColumnarArray getArray(int rowId) {
+      if (arrow.isNull(rowId)) {
+        return null;
+      }
       ArrowBuf offsets = ((ListVector) arrow).getOffsetBuffer();
       int start = offsets.getInt(4L * rowId);
       return new ColumnarArray(elements, start, offsets.getInt(4L * (rowId + 1)) - start);
@@ -582,6 +595,9 @@ final class ArrowColumns {
 
     @Override
     public ColumnarMap getMap(int rowId) {
+      if (arrow.isNull(rowId)) {
+        return null;
+      }
       ArrowBuf offsets = ((MapVector) arrow).getOffsetBuffer();
       int start = offsets.getInt(4L * rowId);
       return new ColumnarMap(keys, values, start, offsets.getInt(4L * (rowId + 1)) - start);

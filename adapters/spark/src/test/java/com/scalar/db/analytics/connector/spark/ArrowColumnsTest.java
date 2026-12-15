@@ -297,4 +297,49 @@ class ArrowColumnsTest {
         ArrowColumns.describe(
             ArrowColumns.field("s", struct(field("g", AnalyticsType.INT, true)), true)));
   }
+
+  /**
+   * A null slot reads as null from the accessors that return objects, as Spark's {@code
+   * ColumnVector} requires and its {@link ArrowColumnVector} does: not as the bytes under it.
+   */
+  @Test
+  void nullSlotsReadAsNull() {
+    try (DecimalVector d32 = narrowDecimal(9, 2, 4, 1050L, null);
+        UInt8Vector u64 = new UInt8Vector("u64", allocator);
+        TimeMicroVector times = new TimeMicroVector("t", allocator);
+        ListVector list = ListVector.empty("arr", allocator);
+        MapVector map = MapVector.empty("m", allocator, false)) {
+      // Bytes under the null slot that are not a valid value.
+      d32.getDataBuffer().setInt(4, -1);
+      assertEquals(null, ArrowColumns.of(d32, sparkType(decimal(9, 2))).getDecimal(1, 9, 2));
+      u64.setSafe(0, -1L);
+      u64.setNull(0);
+      u64.setValueCount(1);
+      assertEquals(
+          null,
+          ArrowColumns.of(u64, sparkType(AnalyticsType.UNSIGNED_BIG_INT)).getDecimal(0, 20, 0));
+      times.setNull(0);
+      times.setValueCount(1);
+      assertEquals(null, ArrowColumns.of(times, DataTypes.StringType).getUTF8String(0));
+      list.addOrGetVector(FieldType.nullable(new ArrowType.Time(TimeUnit.MICROSECOND, 64)));
+      list.setNull(0);
+      list.setValueCount(1);
+      assertEquals(
+          null, ArrowColumns.of(list, sparkType(array(AnalyticsType.TIME, true))).getArray(0));
+      UnionMapWriter writer = map.getWriter();
+      writer.setPosition(0);
+      writer.startMap();
+      writer.startEntry();
+      writer.key().integer().writeInt(1);
+      writer.value().uInt4().writeUInt4(-1);
+      writer.endEntry();
+      writer.endMap();
+      writer.setValueCount(2);
+      map.setNull(1);
+      assertEquals(
+          null,
+          ArrowColumns.of(map, sparkType(map(AnalyticsType.INT, AnalyticsType.UNSIGNED_INT, true)))
+              .getMap(1));
+    }
+  }
 }
