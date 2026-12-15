@@ -530,4 +530,51 @@ class PredicatesTest {
       planned.remoteExecution().close();
     }
   }
+
+  /**
+   * A long IN list or many filters are balanced trees of {@code or} and {@code and}, which the
+   * library decodes: a chain of a few dozen nested calls exceeds its protobuf nesting limit, and
+   * the plan would be {@code invalid request}. A condition deeper than the adapter allows is not
+   * offered.
+   */
+  @Test
+  void longConditionsStayWithinTheLibrarysNesting() throws Exception {
+    org.apache.spark.sql.connector.expressions.Expression[] in =
+        new org.apache.spark.sql.connector.expressions.Expression[1001];
+    in[0] = column("i32");
+    for (int i = 1; i < in.length; i++) {
+      in[i] = literal(i, DataTypes.IntegerType);
+    }
+    Expression longIn = predicates.translate(predicate("IN", in)).orElseThrow();
+    // 1,000 values: ten levels of `or` above the comparisons.
+    assertEquals(11, OfferedPlans.depth(longIn));
+
+    // As many filters as are offered, one of them as deep as allowed and with the deepest
+    // literal, a logical type over a decimal.
+    Predicate deep =
+        predicate(
+            "=",
+            column("u64"),
+            literal(Decimal.apply("18446744073709551615"), DataTypes.createDecimalType(20, 0)));
+    for (int i = 1; i < Predicates.MAX_CONDITION_DEPTH; i++) {
+      deep = predicate("NOT", deep);
+    }
+    Predicate[] many = new Predicate[Predicates.MAX_CONDITIONS + 10];
+    many[0] = deep;
+    many[1] = predicate("IN", in);
+    for (int i = 2; i < many.length; i++) {
+      many[i] = predicate("<>", column("i64"), literal((long) i, DataTypes.LongType));
+    }
+    List<Predicate> offeredPredicates = new ArrayList<>();
+    List<Expression> conditions = predicates.translateAll(many, offeredPredicates);
+    assertEquals(Predicates.MAX_CONDITIONS, conditions.size());
+    assertEquals(Predicates.MAX_CONDITION_DEPTH, OfferedPlans.depth(conditions.get(0)));
+    Plan offered = OfferedPlans.plan(VALUES, base, new int[] {3, 8}, conditions);
+    PushdownResult result = session.planPushdown(offered.toByteArray());
+    assertEquals(PushdownResult.Kind.PLANNED, result.kind(), result.toString());
+    ((PushdownResult.Planned) result).remoteExecution().close();
+
+    // One level deeper is not offered.
+    assertEquals(Optional.empty(), notOffered(predicate("NOT", deep)));
+  }
 }

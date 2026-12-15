@@ -40,6 +40,17 @@ final class Predicates {
   private static final BigInteger UNSIGNED_BIG_INT_MAX =
       BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE);
 
+  /**
+   * The deepest nesting of function calls offered in one condition. With at most {@link
+   * #MAX_CONDITIONS} conditions, AND-ed as a balanced tree, an offered plan nests at most 24 calls
+   * deep, within the nesting limit of the library's protobuf decoder (100 messages, about three
+   * per call). A deeper condition stays in Spark.
+   */
+  static final int MAX_CONDITION_DEPTH = 16;
+
+  /** The most conditions offered in one plan; the filters after them stay in Spark. */
+  static final int MAX_CONDITIONS = 256;
+
   /** The comparisons offered for a column. */
   enum Comparisons {
     NONE,
@@ -56,8 +67,16 @@ final class Predicates {
     this.columns = columns;
   }
 
-  /** Returns the condition of a predicate, or empty if it is not offered. */
+  /**
+   * Returns the condition of a predicate, or empty if it is not offered: when a part of it is not,
+   * or its function calls nest deeper than {@link #MAX_CONDITION_DEPTH}.
+   */
   Optional<Expression> translate(Predicate predicate) {
+    return translateWhole(predicate)
+        .filter(condition -> OfferedPlans.depth(condition) <= MAX_CONDITION_DEPTH);
+  }
+
+  private Optional<Expression> translateWhole(Predicate predicate) {
     String name = predicate.name();
     org.apache.spark.sql.connector.expressions.Expression[] children = predicate.children();
     switch (name) {
@@ -101,19 +120,17 @@ final class Predicates {
           // `x IN (a, b)` is `x = a OR x = b`. A null among the values makes a row that matches
           // none of them null rather than false, but a comparison with null is not offered, so
           // neither is such an IN.
-          Optional<Expression> result = Optional.empty();
+          List<Expression> equals = new ArrayList<>();
           for (int i = 1; i < children.length; i++) {
             Optional<Expression> equal = comparison(Function.EQUAL, children[0], children[i]);
             if (equal.isEmpty()) {
               return Optional.empty();
             }
-            result =
-                Optional.of(
-                    result.isEmpty()
-                        ? equal.get()
-                        : OfferedPlans.call(Function.OR, result.get(), equal.get()));
+            equals.add(equal.get());
           }
-          return result;
+          return equals.isEmpty()
+              ? Optional.empty()
+              : Optional.of(OfferedPlans.balanced(Function.OR, equals));
         }
       default:
         return Optional.empty();
@@ -122,7 +139,7 @@ final class Predicates {
 
   private Optional<Expression> translateChild(
       org.apache.spark.sql.connector.expressions.Expression child) {
-    return child instanceof Predicate ? translate((Predicate) child) : Optional.empty();
+    return child instanceof Predicate ? translateWhole((Predicate) child) : Optional.empty();
   }
 
   /** {@code a <=> b}: true when both are null or both equal, never null. */
@@ -459,10 +476,15 @@ final class Predicates {
         .build();
   }
 
-  /** Translates each predicate on its own, keeping the ones offered. */
+  /**
+   * Translates each predicate on its own, keeping the ones offered, up to {@link #MAX_CONDITIONS}.
+   */
   List<Expression> translateAll(Predicate[] predicates, List<Predicate> offered) {
     List<Expression> conditions = new ArrayList<>();
     for (Predicate predicate : predicates) {
+      if (conditions.size() == MAX_CONDITIONS) {
+        break;
+      }
       translate(predicate)
           .ifPresent(condition -> {
             conditions.add(condition);

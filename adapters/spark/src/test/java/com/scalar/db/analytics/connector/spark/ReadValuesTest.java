@@ -170,6 +170,19 @@ class ReadValuesTest {
     matches.put("tstz = TIMESTAMP '2026-01-02 10:20:30'", 1);
     matches.put("ts = TIMESTAMP_NTZ '2026-01-02 10:20:30'", 1);
     matches.put("dur = INTERVAL '3' SECOND", 1);
+    // A long IN list and many filters, which the library must accept as one plan.
+    matches.put(
+        "i32 IN ("
+            + java.util.stream.IntStream.range(0, 100)
+                .mapToObj(Integer::toString)
+                .collect(Collectors.joining(", "))
+            + ", 42)",
+        1);
+    matches.put(
+        java.util.stream.IntStream.range(0, 60)
+            .mapToObj(i -> "i64 <> " + (1000 + i))
+            .collect(Collectors.joining(" AND ")),
+        1);
     for (Map.Entry<String, Integer> filter : matches.entrySet()) {
       Dataset<Row> query =
           spark.session.sql("SELECT i32 FROM cat.test.public.values WHERE " + filter.getKey());

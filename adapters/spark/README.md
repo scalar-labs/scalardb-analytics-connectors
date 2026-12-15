@@ -286,6 +286,12 @@ statistics; those are not planned.
   struct, and literals a type does not hold, such as a negative number for an
   unsigned column. A column Spark compares with a literal of another type is
   compared through a cast, which is not offered.
+
+  Long `IN` lists and many filters are offered as balanced trees of `or` and
+  `and`, because the library decodes an offered plan with protobuf's nesting
+  limit. A filter whose calls nest more than 16 deep, such as an `IN` list of
+  more than 32,768 values, and the filters after the first 256 offered stay
+  in Spark.
 - **Columns.** The plan outputs the columns Spark needs, each with its whole
   type; a query that needs none, such as `count(*)`, reads one column.
 - **Complete pushdown only.** The adapter adopts a planned result without a

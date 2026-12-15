@@ -108,13 +108,12 @@ final class OfferedPlans {
                     .setNamedTable(ReadRel.NamedTable.newBuilder().addAllNames(binding)))
             .build();
     if (!conditions.isEmpty()) {
-      Expression condition = conditions.get(0);
-      for (Expression next : conditions.subList(1, conditions.size())) {
-        condition = call(Function.AND, condition, next);
-      }
       input =
           Rel.newBuilder()
-              .setFilter(FilterRel.newBuilder().setInput(input).setCondition(condition))
+              .setFilter(
+                  FilterRel.newBuilder()
+                      .setInput(input)
+                      .setCondition(balanced(Function.AND, conditions)))
               .build();
     }
 
@@ -152,6 +151,35 @@ final class OfferedPlans {
                                 .setField(position)))
                 .setRootReference(Expression.FieldReference.RootReference.getDefaultInstance()))
         .build();
+  }
+
+  /**
+   * Combines operands with an associative function, {@code and} or {@code or}, as a balanced tree:
+   * n operands nest about log2(n) calls deep rather than n. The library decodes an offered plan
+   * with protobuf's nesting limit, which a chain of a few dozen calls exceeds.
+   */
+  static Expression balanced(Function function, List<Expression> operands) {
+    if (operands.size() == 1) {
+      return operands.get(0);
+    }
+    int middle = operands.size() / 2;
+    return call(
+        function,
+        balanced(function, operands.subList(0, middle)),
+        balanced(function, operands.subList(middle, operands.size())));
+  }
+
+  /** How deeply function calls nest in a condition: 0 for a column or a literal. */
+  static int depth(Expression expression) {
+    if (!expression.hasScalarFunction()) {
+      return 0;
+    }
+    int deepest = 0;
+    for (io.substrait.proto.FunctionArgument argument :
+        expression.getScalarFunction().getArgumentsList()) {
+      deepest = Math.max(deepest, depth(argument.getValue()));
+    }
+    return deepest + 1;
   }
 
   /** A call of a declared function, whose result is a nullable Boolean. */
