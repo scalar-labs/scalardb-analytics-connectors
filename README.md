@@ -110,6 +110,24 @@ nix develop --command cmake --build target/duckdb-adapter
 nix develop --command ctest --test-dir target/duckdb-adapter --output-on-failure
 ```
 
+## Documentation site
+
+The [documentation site](https://scalar-labs.github.io/scalardb-analytics-connectors/)
+is for users of the connectors. Its pages live under `site/` and are written
+for that reader; it does not render this README or `docs/`, which are for
+developers of this repository. For user-facing content, such as each
+connector's options and type mapping, the site is the source of truth.
+`site/WRITING.md` records how the site is written. The site also provides
+`llms.txt`, `llms-full.txt`, and the Markdown of each page for LLMs. It is
+built with VitePress in the flake's `docs` shell, and CI deploys it to GitHub
+Pages on each `main` push (`.github/workflows/docs.yml`):
+
+```sh
+nix develop .#docs --command pnpm --dir site install --frozen-lockfile
+nix develop .#docs --command pnpm --dir site dev      # serve with live reload
+nix develop .#docs --command pnpm --dir site build    # what CI runs; dead links fail it
+```
+
 ## Distribution package
 
 Each release ships one self-contained package per platform, `osx_arm64`,

@@ -1,0 +1,19 @@
+/*
+ * The default theme caps the home hero at 576px, which wraps the headline
+ * into a narrow column on wide screens when the hero has no image. Let the
+ * name and headline use the hero's width, and balance the headline's lines so
+ * that no line holds a single word. Narrower screens are still bounded by the
+ * container.
+ */
+.VPHero .name,
+.VPHero .text {
+	max-width: none;
+}
+
+.VPHero .text {
+	text-wrap: balance;
+}
+
+.VPHero .tagline {
+	max-width: 720px;
+}

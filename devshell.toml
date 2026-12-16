@@ -1,3 +1,8 @@
 [devshell]
 name = "scalardb-analytics-connectors"
-packages = ["cargo-deny", "cargo-sweep"]
+packages = ["cargo-deny", "cargo-sweep", "nodejs", "pnpm"]
+
+[[commands]]
+name = "docs"
+help = "Run pnpm for the documentation site, such as `docs dev` or `docs build`"
+command = 'pnpm --dir "$PRJ_ROOT/site" "$@"'
