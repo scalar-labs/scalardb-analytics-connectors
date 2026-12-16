@@ -50,6 +50,9 @@ final class LocalPlans {
 
   private static final long MICROS_PER_DAY = 86_400_000_000L;
 
+  private static final BigInteger UNSIGNED_BIG_INT_MAX =
+      BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE);
+
   private LocalPlans() {}
 
   /** A planned result the adapter cannot install; the reason names no value of the query. */
@@ -783,7 +786,15 @@ final class LocalPlans {
         case UNSIGNED_INT:
           return range(carrier(literal, type, Kind.I64).getI64(), 0, 0xffffffffL);
         case UNSIGNED_BIG_INT:
-          return decimal(carrier(literal, type, Kind.DECIMAL), 20, 0);
+          {
+            // decimal<20, 0> also holds negative numbers and numbers above 2^64 - 1.
+            Decimal value = decimal(carrier(literal, type, Kind.DECIMAL), 20, 0);
+            BigInteger number = value.toJavaBigDecimal().toBigIntegerExact();
+            if (number.signum() < 0 || number.compareTo(UNSIGNED_BIG_INT_MAX) > 0) {
+              throw new Rejected("the local plan has a literal outside its type's values");
+            }
+            return value;
+          }
         case UUID:
           {
             String text = carrier(literal, type, Kind.STRING).getString();

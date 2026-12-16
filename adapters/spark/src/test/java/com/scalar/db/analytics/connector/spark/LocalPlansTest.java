@@ -31,6 +31,7 @@ import com.scalar.db.analytics.connector.spark.shaded.substrait.SimpleExtensionD
 import com.scalar.db.analytics.connector.spark.shaded.substrait.SimpleExtensionURI;
 import com.scalar.db.analytics.connector.spark.shaded.substrait.Type;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -877,6 +878,61 @@ class LocalPlansTest {
     assertEquals(
         Arrays.asList(true, false),
         Vectors.evaluate(decimal.program.filter, 2, null, null, null, null, dc));
+  }
+
+  /** UnsignedBigInt's carrier, {@code decimal<20, 0>}, holds values outside the type. */
+  @Test
+  void unsignedBigIntLiteralsOutsideTheTypeRejectTheResult() throws Exception {
+    List<BaseColumn> remote =
+        BaseColumn.of(
+            MetadataValues.table(BINDING, column("u64", 1, AnalyticsType.UNSIGNED_BIG_INT))
+                .tableMetadata());
+    byte[] remotePlan = OfferedPlans.plan(BINDING, remote, null, List.of()).toByteArray();
+    Local local = new Local(remote);
+    Expression u64 =
+        literal(AnalyticsType.UNSIGNED_BIG_INT, Decimal.apply(new BigDecimal("7"), 20, 0));
+    for (String outside : new String[] {"-1", "18446744073709551616", "99999999999999999999"}) {
+      Expression literal =
+          withCarrier(
+              u64,
+              Expression.Literal.newBuilder()
+                  .setDecimal(decimalLiteral(new BigInteger(outside), 20, 0)));
+      byte[] plan = local.filter(call(Function.EQUAL, ref(0), literal), remote, 0);
+      assertThrows(
+          LocalPlans.Rejected.class,
+          () -> LocalPlans.apply(remotePlan, Optional.of(plan), BINDING, remote, remote),
+          outside);
+    }
+    // The largest value is one.
+    Expression largest =
+        withCarrier(
+            u64,
+            Expression.Literal.newBuilder()
+                .setDecimal(decimalLiteral(new BigInteger("18446744073709551615"), 20, 0)));
+    LocalPlans.apply(
+        remotePlan,
+        Optional.of(local.filter(call(Function.EQUAL, ref(0), largest), remote, 0)),
+        BINDING,
+        remote,
+        remote);
+  }
+
+  /** A decimal literal: the unscaled value as 16 bytes of little-endian two's complement. */
+  private static Expression.Literal.Decimal decimalLiteral(
+      BigInteger unscaled, int precision, int scale) {
+    byte[] bigEndian = unscaled.toByteArray();
+    byte[] bytes = new byte[16];
+    for (int i = 0; i < 16; i++) {
+      bytes[i] =
+          i < bigEndian.length
+              ? bigEndian[bigEndian.length - 1 - i]
+              : (byte) (unscaled.signum() < 0 ? 0xff : 0);
+    }
+    return Expression.Literal.Decimal.newBuilder()
+        .setValue(ByteString.copyFrom(bytes))
+        .setPrecision(precision)
+        .setScale(scale)
+        .build();
   }
 
   /** The literal of an extension-encoded type with another carrier value. */
