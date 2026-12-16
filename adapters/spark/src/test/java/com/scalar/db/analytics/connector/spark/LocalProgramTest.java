@@ -180,7 +180,8 @@ class LocalProgramTest {
   @Test
   void theFilterSelectsRowsOfEveryColumn() {
     int rows = 4;
-    ColumnVector keep = Vectors.of(DataTypes.BooleanType, true, false, null, true);
+    // Rows 1 and 3: each output row reads another row of the stream's columns.
+    ColumnVector keep = Vectors.of(DataTypes.BooleanType, false, true, null, true);
     StructType structType = new StructType().add("f", DataTypes.IntegerType);
     OnHeapColumnVector struct = new OnHeapColumnVector(rows, structType);
     OnHeapColumnVector arrays =
@@ -211,9 +212,9 @@ class LocalProgramTest {
     ColumnarBatch batch = new ColumnarBatch(bound.outputs, 2);
     // The batch reuses one row object.
     InternalRow first = batch.getRow(0);
-    assertEquals(0, first.getStruct(0, 1).getInt(0));
-    assertEquals(0, first.getArray(1).getInt(0));
-    assertEquals(new CalendarInterval(0, 0, 0), first.getInterval(2));
+    assertEquals(10, first.getStruct(0, 1).getInt(0));
+    assertEquals(100, first.getArray(1).getInt(0));
+    assertEquals(new CalendarInterval(1, 0, 0), first.getInterval(2));
     assertFalse(first.getBoolean(4));
     InternalRow second = batch.getRow(1);
     assertTrue(second.isNullAt(0));

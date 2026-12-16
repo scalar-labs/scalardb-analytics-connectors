@@ -724,6 +724,9 @@ class LocalPlansTest {
     // A reference outside the remote output, and a projection outside its input.
     violation(remotePlan, local.filter(call(Function.IS_NULL, ref(2)), columns(I), 0), columns(I));
     violation(remotePlan, local.filter(null, columns(I), 5), columns(I));
+    // An output of the requested type under another name.
+    violation(
+        remotePlan, local.filter(null, List.of(BASE.get(I).named("x")), 0), columns(I));
     // A filter that is not Boolean.
     violation(remotePlan, local.filter(ref(0), columns(I), 0), columns(I));
     // The remote result is not the remote output.
