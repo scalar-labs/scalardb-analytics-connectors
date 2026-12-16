@@ -324,8 +324,9 @@ statistics; those are not planned.
   A result whose local plan has anything else (another function, a cast, a
   comparison of two literals, a comparison of a type the adapter does not
   compare, a literal that is not a value of its type, a column Spark has no
-  type for), or whose remote plan is not a read with direct column
-  references, is rejected: its remote execution is closed and nothing of it
+  type for, an emit on its filter or remote result), or whose remote plan is
+  not a read with direct column references (or has an emit outside its
+  projection), is rejected: its remote execution is closed and nothing of it
   is kept. The adapter then offers the next request:
   1. the needed columns of the rows that satisfy every translated filter;
   2. the needed columns of every row, if there are filters.

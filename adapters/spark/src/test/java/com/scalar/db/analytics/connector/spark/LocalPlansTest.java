@@ -935,6 +935,92 @@ class LocalPlansTest {
         .build();
   }
 
+  /**
+   * An emit on a relation other than a projection changes the columns it outputs, and so the
+   * positions that the relations above it reference. The adapter follows emits only on projections,
+   * so such a result is rejected rather than read by the wrong positions.
+   */
+  @Test
+  void anEmitOutsideAProjectionRejectsTheResult() throws Exception {
+    List<BaseColumn> remote =
+        BaseColumn.of(
+            MetadataValues.table(
+                    BINDING, column("a", 1, AnalyticsType.INT), column("b", 2, AnalyticsType.INT))
+                .tableMetadata());
+    byte[] remotePlan = OfferedPlans.plan(BINDING, remote, null, List.of()).toByteArray();
+    Local local = new Local(remote);
+    List<BaseColumn> b = List.of(remote.get(1));
+    // a > 5, emitting (b, a), then the project's input 0: b, which is 200 in the row kept.
+    byte[] plan =
+        local.plan(
+            b, call(Function.GREATER, ref(0), literal(AnalyticsType.INT, 5)), List.of(), new int[] {0});
+    byte[] filterEmits = withEmit(plan, Rel.RelTypeCase.FILTER, 1, 0);
+    String reason =
+        assertThrows(
+                LocalPlans.Rejected.class,
+                () -> LocalPlans.apply(remotePlan, Optional.of(filterEmits), BINDING, remote, b))
+            .getMessage();
+    assertTrue(reason.contains("emit"), reason);
+    // The remote result emitting (b, a): the project's input 0 is b.
+    byte[] leafEmits =
+        withEmit(local.filter(null, b, 0), Rel.RelTypeCase.EXTENSION_LEAF, 1, 0);
+    assertThrows(
+        LocalPlans.Rejected.class,
+        () -> LocalPlans.apply(remotePlan, Optional.of(leafEmits), BINDING, remote, b));
+    // A remote read emitting (t, i), projected to its column 0: t, not i.
+    rejected(withEmit(remote(I), Rel.RelTypeCase.READ, 1, 0), null, columns(I));
+    // A remote filter emitting (t, i).
+    byte[] filtered =
+        OfferedPlans.plan(
+                BINDING, BASE, new int[] {0}, List.of(OfferedPlans.call(Function.IS_NULL, ref(0))))
+            .toByteArray();
+    rejected(withEmit(filtered, Rel.RelTypeCase.FILTER, 1, 0), null, columns(I));
+  }
+
+  /** A plan whose first relation of a kind below the root and its projection has an emit. */
+  private static byte[] withEmit(byte[] bytes, Rel.RelTypeCase kind, int... mapping)
+      throws Exception {
+    Plan plan = Plan.parseFrom(bytes);
+    RelCommon.Emit.Builder emit = RelCommon.Emit.newBuilder();
+    Arrays.stream(mapping).forEach(emit::addOutputMapping);
+    RelCommon common = RelCommon.newBuilder().setEmit(emit).build();
+    RelRoot root = plan.getRelations(0).getRoot();
+    return plan.toBuilder()
+        .setRelations(
+            0,
+            PlanRel.newBuilder()
+                .setRoot(root.toBuilder().setInput(withEmit(root.getInput(), kind, common))))
+        .build()
+        .toByteArray();
+  }
+
+  private static Rel withEmit(Rel rel, Rel.RelTypeCase kind, RelCommon common) {
+    switch (rel.getRelTypeCase()) {
+      case PROJECT:
+        return rel.toBuilder()
+            .setProject(
+                rel.getProject().toBuilder()
+                    .setInput(withEmit(rel.getProject().getInput(), kind, common)))
+            .build();
+      case FILTER:
+        return kind == Rel.RelTypeCase.FILTER
+            ? rel.toBuilder().setFilter(rel.getFilter().toBuilder().setCommon(common)).build()
+            : rel.toBuilder()
+                .setFilter(
+                    rel.getFilter().toBuilder()
+                        .setInput(withEmit(rel.getFilter().getInput(), kind, common)))
+                .build();
+      case READ:
+        return rel.toBuilder().setRead(rel.getRead().toBuilder().setCommon(common)).build();
+      case EXTENSION_LEAF:
+        return rel.toBuilder()
+            .setExtensionLeaf(rel.getExtensionLeaf().toBuilder().setCommon(common))
+            .build();
+      default:
+        throw new IllegalArgumentException(rel.getRelTypeCase().toString());
+    }
+  }
+
   /** The literal of an extension-encoded type with another carrier value. */
   private static Expression withCarrier(Expression literal, Expression.Literal.Builder carrier) {
     Expression.Literal.UserDefined defined = literal.getLiteral().getUserDefined();

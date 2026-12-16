@@ -133,7 +133,8 @@ final class LocalPlans {
 
   /**
    * The output columns of a remote plan: {@code ProjectRel? -> FilterRel? -> ReadRel} over the
-   * offered binding and base schema, projecting columns of the read by direct references.
+   * offered binding and base schema, projecting columns of the read by direct references. Only the
+   * projection may have an emit.
    */
   static List<BaseColumn> remoteOutput(Plan plan, List<String> binding, List<BaseColumn> base)
       throws Rejected {
@@ -148,12 +149,18 @@ final class LocalPlans {
       relation = project.getInput();
     }
     if (relation.hasFilter()) {
+      if (relation.getFilter().getCommon().hasEmit()) {
+        throw new Rejected("the remote plan's filter has an emit");
+      }
       relation = relation.getFilter().getInput();
     }
     if (!relation.hasRead()) {
       throw new Rejected("the remote plan is outside the shapes the adapter reads");
     }
     ReadRel read = relation.getRead();
+    if (read.getCommon().hasEmit()) {
+      throw new Rejected("the remote plan's read has an emit");
+    }
     if (!read.hasNamedTable()
         || !read.getNamedTable().getNamesList().equals(binding)
         || read.hasFilter()
@@ -295,6 +302,12 @@ final class LocalPlans {
     }
     if (!root.getNamesList().equals(names(requested))) {
       throw violation("the local plan's output names are not the requested columns");
+    }
+    // An emit changes the columns a relation outputs, and so the positions the relations above it
+    // reference; the adapter follows emits on projections only.
+    if ((filter != null && filter.getCommon().hasEmit())
+        || relation.getExtensionLeaf().getCommon().hasEmit()) {
+      throw new Rejected("the local plan has an emit outside its projection");
     }
     Lowering lowering = new Lowering(extensions, remote);
     LocalProgram.Expression condition = null;
