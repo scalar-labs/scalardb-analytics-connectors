@@ -13,6 +13,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -20,6 +21,8 @@ import org.apache.spark.sql.catalyst.InternalRow;
 import org.apache.spark.sql.execution.vectorized.OnHeapColumnVector;
 import org.apache.spark.sql.types.DataType;
 import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.Decimal;
+import org.apache.spark.sql.types.MapType;
 import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.vectorized.ColumnVector;
 import org.apache.spark.sql.vectorized.ColumnarBatch;
@@ -232,6 +235,76 @@ class LocalProgramTest {
               Vectors.of(DataTypes.BooleanType, false, null), struct, arrays, intervals
             });
     assertEquals(0, none.select(2));
+  }
+
+  /**
+   * Every accessor of a kept row reads the stream's row the filter kept, which is not the output
+   * row's own position: the filter drops the stream's first row.
+   */
+  @Test
+  void everyAccessorReadsTheKeptRow() {
+    Object[][] columns = {
+      {DataTypes.BooleanType, true, false},
+      {DataTypes.ByteType, (byte) 1, (byte) 2},
+      {DataTypes.ShortType, (short) 1, (short) 2},
+      {DataTypes.IntegerType, 1, 2},
+      {DataTypes.LongType, 1L, 2L},
+      {DataTypes.FloatType, 1f, 2f},
+      {DataTypes.DoubleType, 1.0, 2.0},
+      {
+        DataTypes.createDecimalType(10, 2),
+        Decimal.apply(new BigDecimal("1.25"), 10, 2),
+        Decimal.apply(new BigDecimal("2.50"), 10, 2)
+      },
+      {
+        DataTypes.createDecimalType(38, 0),
+        Decimal.apply(new BigDecimal("1"), 38, 0),
+        Decimal.apply(new BigDecimal("12345678901234567890123"), 38, 0)
+      },
+      {DataTypes.StringType, UTF8String.fromString("a"), UTF8String.fromString("b")},
+      {DataTypes.BinaryType, new byte[] {1}, new byte[] {2}},
+    };
+    int n = columns.length;
+    ColumnVector[] remote = new ColumnVector[n + 2];
+    List<Expression> outputs = new ArrayList<>();
+    for (int i = 0; i < n; i++) {
+      DataType type = (DataType) columns[i][0];
+      // Rows: a dropped value, a kept value, a kept null.
+      remote[i] = Vectors.of(type, columns[i][1], columns[i][2], null);
+      outputs.add(column(i, type));
+    }
+    MapType mapType = DataTypes.createMapType(DataTypes.IntegerType, DataTypes.IntegerType);
+    OnHeapColumnVector map = new OnHeapColumnVector(3, mapType);
+    for (int row = 0; row < 2; row++) {
+      map.getChild(0).putInt(row, row + 1);
+      map.getChild(1).putInt(row, (row + 1) * 10);
+      map.putArray(row, row, 1);
+    }
+    map.putNull(2);
+    remote[n] = map;
+    outputs.add(column(n, mapType));
+    remote[n + 1] = Vectors.of(DataTypes.BooleanType, false, true, true);
+    LocalProgram.Bound bound =
+        new LocalProgram(column(n + 1, DataTypes.BooleanType), outputs).bind(remote);
+    assertEquals(2, bound.select(3));
+    ColumnarBatch batch = new ColumnarBatch(bound.outputs, 2);
+    InternalRow kept = batch.getRow(0);
+    for (int i = 0; i < n; i++) {
+      DataType type = (DataType) columns[i][0];
+      Object value = kept.get(i, type);
+      if (value instanceof byte[]) {
+        assertArrayEquals((byte[]) columns[i][2], (byte[]) value, type.simpleString());
+      } else {
+        assertEquals(columns[i][2], value, type.simpleString());
+      }
+      assertEquals(1, bound.outputs[i].numNulls(), type.simpleString());
+    }
+    assertEquals(2, kept.getMap(n).keyArray().getInt(0));
+    assertEquals(20, kept.getMap(n).valueArray().getInt(0));
+    InternalRow nulls = batch.getRow(1);
+    for (int i = 0; i <= n; i++) {
+      assertTrue(nulls.isNullAt(i), "column " + i);
+    }
   }
 
   @Test

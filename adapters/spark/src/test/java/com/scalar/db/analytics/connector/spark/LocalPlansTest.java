@@ -880,6 +880,222 @@ class LocalPlansTest {
         Vectors.evaluate(decimal.program.filter, 2, null, null, null, null, dc));
   }
 
+  /** An output that may be null is rejected for a requested column without nulls. */
+  @Test
+  void anOutputThatMayBeNullNeedsANullableColumn() throws Exception {
+    List<BaseColumn> remote =
+        BaseColumn.of(
+            MetadataValues.table(
+                    BINDING,
+                    column("x", 1, AnalyticsType.INT),
+                    column("y", 2, AnalyticsType.INT, false),
+                    column("p", 3, AnalyticsType.BOOLEAN, false),
+                    column("q", 4, AnalyticsType.BOOLEAN))
+                .tableMetadata());
+    byte[] remotePlan = OfferedPlans.plan(BINDING, remote, null, List.of()).toByteArray();
+    Local local = new Local(remote);
+    List<BaseColumn> y = List.of(remote.get(1));
+    List<BaseColumn> p = List.of(remote.get(2));
+    Object[][] cases = {
+      // requested, output expression, whether it may be null
+      {y, ref(0), true},
+      {y, ref(1), false},
+      {p, call(Function.GREATER, ref(0), literal(AnalyticsType.INT, 1)), true},
+      {p, call(Function.GREATER, ref(1), literal(AnalyticsType.INT, 1)), false},
+      {p, call(Function.AND, ref(2), ref(3)), true},
+      {p, call(Function.OR, ref(3), ref(2)), true},
+      {p, call(Function.AND, ref(2), ref(2)), false},
+      {p, call(Function.NOT, ref(3)), true},
+      {p, call(Function.NOT, ref(2)), false},
+      {p, call(Function.IS_NULL, ref(0)), false},
+    };
+    for (Object[] c : cases) {
+      @SuppressWarnings("unchecked")
+      List<BaseColumn> requested = (List<BaseColumn>) c[0];
+      byte[] plan = local.plan(requested, null, List.of((Expression) c[1]), new int[] {4});
+      if ((Boolean) c[2]) {
+        assertThrows(
+            LocalPlans.Rejected.class,
+            () -> LocalPlans.apply(remotePlan, Optional.of(plan), BINDING, remote, requested),
+            c[1].toString());
+      } else {
+        LocalPlans.apply(remotePlan, Optional.of(plan), BINDING, remote, requested);
+      }
+    }
+  }
+
+  /** A literal not of its operand's exact type rejects the result. */
+  @Test
+  void literalsOfAnotherTypeRejectTheResult() throws Exception {
+    List<BaseColumn> remote =
+        BaseColumn.of(
+            MetadataValues.table(
+                    BINDING,
+                    column("ts", 1, AnalyticsType.TIMESTAMP),
+                    column("tz", 2, AnalyticsType.TIMESTAMP_TZ),
+                    column("du", 3, AnalyticsType.DURATION),
+                    column("u16", 4, AnalyticsType.UNSIGNED_SMALL_INT),
+                    column("u32", 5, AnalyticsType.UNSIGNED_INT),
+                    column("i8", 6, AnalyticsType.BYTE),
+                    column("i16", 7, AnalyticsType.SMALL_INT),
+                    column("en", 8, enumeration("a", "b")),
+                    column("dc", 9, decimal(4, 2)),
+                    column("i", 10, AnalyticsType.INT))
+                .tableMetadata());
+    byte[] remotePlan = OfferedPlans.plan(BINDING, remote, null, List.of()).toByteArray();
+    Local local = new Local(remote);
+    Expression en = literal(enumeration("a", "b"), UTF8String.fromString("a"));
+    Object[][] cases = {
+      // column, literal
+      {
+        0,
+        literal(
+            Expression.Literal.newBuilder()
+                .setPrecisionTimestamp(
+                    Expression.Literal.PrecisionTimestamp.newBuilder().setPrecision(3).setValue(1)))
+      },
+      {
+        1,
+        literal(
+            Expression.Literal.newBuilder()
+                .setPrecisionTimestampTz(
+                    Expression.Literal.PrecisionTimestamp.newBuilder().setPrecision(3).setValue(1)))
+      },
+      {
+        2,
+        literal(
+            Expression.Literal.newBuilder()
+                .setIntervalDayToSecond(
+                    Expression.Literal.IntervalDayToSecond.newBuilder()
+                        .setPrecision(9)
+                        .setSubseconds(1)))
+      },
+      {
+        3,
+        withCarrier(
+            literal(AnalyticsType.UNSIGNED_SMALL_INT, 7),
+            Expression.Literal.newBuilder().setI32(65536))
+      },
+      {
+        4,
+        withCarrier(
+            literal(AnalyticsType.UNSIGNED_INT, 7L),
+            Expression.Literal.newBuilder().setI64(4294967296L))
+      },
+      {5, literal(Expression.Literal.newBuilder().setI8(128))},
+      {5, literal(Expression.Literal.newBuilder().setI8(-129))},
+      {6, literal(Expression.Literal.newBuilder().setI16(32768))},
+      // A member of another enum type.
+      {7, literal(enumeration("a", "b", "c"), UTF8String.fromString("a"))},
+      // A user-defined type that is not the declared logical.
+      {
+        7,
+        literal(
+            en.getLiteral().toBuilder()
+                .setUserDefined(en.getLiteral().getUserDefined().toBuilder().setTypeReference(99)))
+      },
+      // A decimal of another scale, and one whose value is not 16 bytes.
+      {
+        8,
+        literal(
+            Expression.Literal.newBuilder()
+                .setDecimal(decimalLiteral(java.math.BigInteger.ONE, 4, 1)))
+      },
+      {
+        8,
+        literal(
+            Expression.Literal.newBuilder()
+                .setDecimal(
+                    Expression.Literal.Decimal.newBuilder()
+                        .setPrecision(4)
+                        .setScale(2)
+                        .setValue(ByteString.copyFrom(new byte[8]))))
+      },
+      // A literal of a type variation.
+      {9, literal(Expression.Literal.newBuilder().setI32(1).setTypeVariationReference(1))},
+    };
+    int[] all = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    for (int i = 0; i < cases.length; i++) {
+      byte[] plan =
+          local.filter(
+              call(Function.EQUAL, ref((Integer) cases[i][0]), (Expression) cases[i][1]),
+              remote,
+              all);
+      assertThrows(
+          LocalPlans.Rejected.class,
+          () -> LocalPlans.apply(remotePlan, Optional.of(plan), BINDING, remote, remote),
+          "literal " + i);
+    }
+  }
+
+  @Test
+  void theShapesOfBothPlansAreChecked() throws Exception {
+    // A remote root that renames a field inside a struct column.
+    Plan structs = Plan.parseFrom(remote(S));
+    RelRoot root =
+        structs.getRelations(0).getRoot().toBuilder().clearNames().addNames("s").addNames("g").build();
+    byte[] renamed =
+        structs.toBuilder().setRelations(0, PlanRel.newBuilder().setRoot(root)).build().toByteArray();
+    assertTrue(rejected(renamed, null, columns(S)).contains("renames"));
+    // A remote projection of a column outside its read.
+    Plan projected = Plan.parseFrom(remote(I));
+    RelRoot projectedRoot = projected.getRelations(0).getRoot();
+    Rel project = projectedRoot.getInput();
+    byte[] outside =
+        projected.toBuilder()
+            .setRelations(
+                0,
+                PlanRel.newBuilder()
+                    .setRoot(
+                        projectedRoot.toBuilder()
+                            .setInput(
+                                project.toBuilder()
+                                    .setProject(
+                                        project.getProject().toBuilder()
+                                            .setExpressions(0, ref(99))))))
+            .build()
+            .toByteArray();
+    violation(outside, null, columns(I));
+    // A local projection selecting a negative position.
+    violation(remote(I), new Local(columns(I)).filter(null, columns(I), -1), columns(I));
+    // A remote result named as the remote output, of other types.
+    List<BaseColumn> i = columns(I);
+    NamedStruct text =
+        LocalPlans.offeredSchema(List.of(BASE.get(T).named("i")));
+    violation(remote(I), withLeaf(new Local(i).filter(null, i, 0), text), i);
+    // A remote result whose logical types use the local plan's own anchor.
+    List<BaseColumn> logical = columns(E, U);
+    NamedStruct schema = LocalPlans.offeredSchema(logical);
+    Type.Struct.Builder struct = schema.getStruct().toBuilder().clearTypes();
+    for (Type type : schema.getStruct().getTypesList()) {
+      struct.addTypes(
+          type.toBuilder()
+              .setUserDefined(type.getUserDefined().toBuilder().setTypeReference(Local.LOGICAL)));
+    }
+    NamedStruct anchored = schema.toBuilder().setStruct(struct).build();
+    apply(remote(E, U), withLeaf(new Local(logical).filter(null, logical, 0, 1), anchored), logical);
+  }
+
+  /** A local plan over a remote result of another schema. */
+  private static byte[] withLeaf(byte[] bytes, NamedStruct schema) throws Exception {
+    Plan plan = Plan.parseFrom(bytes);
+    RelRoot root = plan.getRelations(0).getRoot();
+    Rel project = root.getInput();
+    return plan.toBuilder()
+        .setRelations(
+            0,
+            PlanRel.newBuilder()
+                .setRoot(
+                    root.toBuilder()
+                        .setInput(
+                            project.toBuilder()
+                                .setProject(
+                                    project.getProject().toBuilder()
+                                        .setInput(Local.leaf(schema))))))
+        .build()
+        .toByteArray();
+  }
+
   /** UnsignedBigInt's carrier, {@code decimal<20, 0>}, holds values outside the type. */
   @Test
   void unsignedBigIntLiteralsOutsideTheTypeRejectTheResult() throws Exception {
