@@ -13,14 +13,14 @@ What the connectors bring to your query engine:
 - Filters that run at the source when the source compares the same way.
 - What each source declares about its tables, along with the data.
 
-See [Why use these connectors](../connectors/index.md#why-use-these-connectors).
+See [Why use these connectors](../connectors.md#why-use-these-connectors).
 
 ::: info Before you start
 - **DuckDB v1.5.6, exactly.** The extension uses DuckDB's C++ API, so it
   works with no other DuckDB version.
 - **A supported platform:** `osx_arm64`, `linux_amd64`, or `linux_arm64`. The
   connectors in each platform's package are listed in
-  [Available connectors](../connectors/index.md#available-connectors).
+  [Available connectors](../connectors.md#available-connectors).
 - **A PostgreSQL server you can reach, with a table to query.** The example
   at the end of this guide reads one.
 :::
@@ -132,7 +132,7 @@ for the [Semantic Catalog](./glossary.md#semantic-catalog-component).
 | To | Read |
 | --- | --- |
 | Keep credentials out of statements, attach several Data Sources from a file, and set request timeouts | [Using with DuckDB](./duckdb.md) |
-| Look up a connector's connection options, type mapping, and pushdown | [Connectors](../connectors/index.md) |
+| Look up a connector's connection options, type mapping, and pushdown | [Connectors](../connectors.md) |
 | Learn how types and comparisons stay the same across sources | [Analytics types](./analytics-types.md) |
 | Learn what each source declares about its tables | [Source metadata](./source-metadata.md) |
 | Learn which work runs at the source | [Pushdown](./pushdown.md) |

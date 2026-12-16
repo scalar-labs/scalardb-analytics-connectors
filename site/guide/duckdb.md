@@ -92,7 +92,7 @@ three ways:
 | [Definitions file](#attach-from-a-definitions-file) | A JSON file | No |
 
 Each connector's page lists its connection options
-([Connectors](../connectors/index.md)).
+([Connectors](../connectors.md)).
 
 ### ATTACH with options
 
@@ -158,7 +158,7 @@ persistent secret is stored by DuckDB, not by the extension.
 `PRAGMA scalardb_analytics_attach('<file>')` attaches every Data Source a JSON
 file lists, each as its own catalog. The entries below are abbreviated: each
 connector's page lists the options it requires
-([Connectors](../connectors/index.md)).
+([Connectors](../connectors.md)).
 
 ```json
 [

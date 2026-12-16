@@ -27,7 +27,7 @@ source's own terms. For example:
 | DynamoDB | The key schema and the declared types of key attributes, secondary indexes with their keys and projections, the billing mode, the table class, and stream settings |
 
 Each connector page describes its document in full
-([Connectors](../connectors/index.md)).
+([Connectors](../connectors.md)).
 
 ::: info Declared meaning, not authored meaning
 Source metadata holds only what the source states. It is distinct from a

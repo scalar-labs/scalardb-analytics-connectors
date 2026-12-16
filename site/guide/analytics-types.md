@@ -38,7 +38,7 @@ map to TimeWithTimeZone, and the Analytics rule decides:
 `10:00:00+09` and `01:00:00+00` differ.
 
 Each connector page states how its source compares each type differently and
-which comparisons it runs at the source ([Connectors](../connectors/index.md)).
+which comparisons it runs at the source ([Connectors](../connectors.md)).
 The DuckDB page does the same for DuckDB
 ([Type mapping](./duckdb.md#type-mapping)).
 

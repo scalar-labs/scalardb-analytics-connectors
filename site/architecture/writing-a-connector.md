@@ -257,7 +257,7 @@ so connectors can be compared and checked against their fixtures:
 | Tests | What the tests need and how to run them |
 
 The documentation site also has a page for each connector under
-[Connectors](../connectors/index.md).[^site]
+[Connectors](../connectors.md).[^site]
 
 ## Step 7: Register it in the library
 

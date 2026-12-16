@@ -12,9 +12,9 @@ and each section here links to the part it summarizes.
 | You want to | Read |
 | --- | --- |
 | Understand the parts and how a query becomes Arrow rows | This page |
-| Know who decides what runs at the source | [How pushdown works](./pushdown.md) |
-| Add a source | [Writing a connector](./writing-a-connector.md) |
-| Add a query engine | [Writing an engine adapter](./writing-an-adapter.md) |
+| Know who decides what runs at the source | [How pushdown works](./architecture/pushdown.md) |
+| Add a source | [Writing a connector](./architecture/writing-a-connector.md) |
+| Add a query engine | [Writing an engine adapter](./architecture/writing-an-adapter.md) |
 
 ## The mental model
 
@@ -42,7 +42,7 @@ Analytics types to the engine's own types.
 
 Adding a data source adds no adapter, and adding a query engine adds no
 connector. That is the design behind the claim that one connector serves any
-engine. Today the [DuckDB adapter](../guide/duckdb.md) is the one adapter;
+engine. Today the [DuckDB adapter](./guide/duckdb.md) is the one adapter;
 the developer documentation maps Spark, Trino, and DataFusion as future
 adapter integrations.[^engines]
 
@@ -156,7 +156,7 @@ One query against an attached table, end to end:
 ```
 
 Steps 2 to 4 are pushdown planning, covered in
-[How pushdown works](./pushdown.md). The detailed flow is in
+[How pushdown works](./architecture/pushdown.md). The detailed flow is in
 [Connector flow](https://github.com/scalar-labs/scalardb-analytics-connectors/blob/main/docs/architecture.md#connector-flow).
 
 A column's type passes through four type systems, and each boundary has one
@@ -206,7 +206,7 @@ library's comparison, which reports only differences it observed on both
 sides.[^compare]
 
 For what source metadata holds per connector, see
-[Source metadata](../guide/source-metadata.md). The contract is in
+[Source metadata](./guide/source-metadata.md). The contract is in
 [Table metadata](https://github.com/scalar-labs/scalardb-analytics-connectors/blob/main/docs/connector-contract.md#table-metadata)
 and
 [Comparing table metadata](https://github.com/scalar-labs/scalardb-analytics-connectors/blob/main/docs/connector-contract.md#comparing-table-metadata).
@@ -224,7 +224,7 @@ Arrow is its Data Source access. It takes one of two forms:
 
 In every form the connector alone decides types; the driver or reader only
 carries the source's data. Which form a new source uses is covered in
-[Writing a connector](./writing-a-connector.md#step-2-choose-how-to-reach-the-source).
+[Writing a connector](./architecture/writing-a-connector.md#step-2-choose-how-to-reach-the-source).
 
 ::: details Why ODBC goes through direct access
 An ADBC driver in front of ODBC would add a second loader, hide the ODBC

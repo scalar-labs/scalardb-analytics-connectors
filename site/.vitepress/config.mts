@@ -25,8 +25,8 @@ export default defineConfig({
 	themeConfig: {
 		nav: [
 			{ text: "Guide", link: "/guide/getting-started" },
-			{ text: "Connectors", link: "/connectors/" },
-			{ text: "Architecture", link: "/architecture/" },
+			{ text: "Connectors", link: "/connectors" },
+			{ text: "Architecture", link: "/architecture" },
 		],
 		// Groups are not nested: vitepress-plugin-llms drops the base from the
 		// links of nested groups.
@@ -51,7 +51,7 @@ export default defineConfig({
 			{
 				text: "Connectors",
 				items: [
-					{ text: "Overview", link: "/connectors/" },
+					{ text: "Overview", link: "/connectors" },
 					{ text: "PostgreSQL", link: "/connectors/postgresql" },
 					{ text: "MySQL", link: "/connectors/mysql" },
 					{ text: "SQL Server", link: "/connectors/sqlserver" },
@@ -63,7 +63,7 @@ export default defineConfig({
 			{
 				text: "Architecture",
 				items: [
-					{ text: "Overview", link: "/architecture/" },
+					{ text: "Overview", link: "/architecture" },
 					{ text: "How pushdown works", link: "/architecture/pushdown" },
 					{ text: "Writing a connector", link: "/architecture/writing-a-connector" },
 					{ text: "Writing an engine adapter", link: "/architecture/writing-an-adapter" },

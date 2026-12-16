@@ -62,14 +62,14 @@ particular error. See [Error kinds](./duckdb.md#what-fails).
 The code that reads one kind of source, such as PostgreSQL or Salesforce. It
 reads the source's catalog and data, decides each column's Analytics type,
 returns source metadata, and decides which work runs at the source. See
-[Connectors](../connectors/index.md).
+[Connectors](../connectors.md).
 
 ### Connector API library
 
 The one native library that contains the connectors and offers them through
 a C API. Engine adapters call it, and so can other applications. The package
 carries it in `lib/`, and its C header in `include/`. See
-[Architecture overview](../architecture/index.md#components).
+[Architecture overview](../architecture.md#components).
 
 ### Query engine
 
@@ -159,7 +159,7 @@ credentials you give it. See [Getting started](./getting-started.md).
 The ScalarDB Analytics component that stores the table metadata connectors
 returned when a Data Source was registered. Query engines browse and plan
 with it without contacting the source again. See
-[Architecture overview](../architecture/index.md#components).
+[Architecture overview](../architecture.md#components).
 
 ### Registration
 
@@ -175,7 +175,7 @@ registered column. See
 
 The ScalarDB Analytics component that receives each table's source metadata
 as material for what the data means, which an LLM interprets. See
-[Architecture overview](../architecture/index.md#components).
+[Architecture overview](../architecture.md#components).
 
 ## DuckDB
 

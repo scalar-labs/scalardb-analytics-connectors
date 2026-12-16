@@ -11,10 +11,10 @@ hero:
       link: /guide/getting-started
     - theme: alt
       text: Connectors
-      link: /connectors/
+      link: /connectors
     - theme: alt
       text: Architecture
-      link: /architecture/
+      link: /architecture
 
 features:
   - title: Source-declared semantics
@@ -27,6 +27,6 @@ features:
     linkText: Get started with DuckDB
   - title: Open and extensible
     details: Apache-2.0 and built on open standards such as Apache Arrow. Add a connector for your own source, or support for another engine.
-    link: /architecture/
+    link: /architecture
     linkText: Read the architecture
 ---

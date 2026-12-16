@@ -190,7 +190,7 @@ collation, type, or setting that a guard overlooked must keep the rewrite from
 applying.[^superset]
 
 Each connector's page lists, per type, how the source compares differently
-and which comparisons run remotely; see [Connectors](../connectors/index.md).
+and which comparisons run remotely; see [Connectors](../connectors.md).
 The rules are in
 [Comparison](https://github.com/scalar-labs/scalardb-analytics-connectors/blob/main/docs/analytics-types.md#comparison),
 [Filters and types](https://github.com/scalar-labs/scalardb-analytics-connectors/blob/main/docs/connector-contract.md#filters-and-types),
