@@ -68,7 +68,7 @@ of it they move to the source:
 | Connector | What moves |
 | --- | --- |
 | PostgreSQL, MySQL, SQL Server, Oracle | The whole filter, or none of it. One condition that cannot run at the source keeps every condition in DuckDB, and the scan reads every row of the table. |
-| Salesforce | Each condition joined by the top-level `AND` moves on its own. The conditions that cannot run at Salesforce stay in DuckDB. A filter on a text, Id, or reference field never runs at Salesforce, so a lookup by Id or by name reads every record of the object ([Salesforce](../connectors/salesforce.md)). |
+| Salesforce | Each condition joined by the top-level `AND` moves on its own. The conditions that cannot run at Salesforce stay in DuckDB. A comparison on a text, Id, or reference field never runs at Salesforce, though `IS NULL` and `IS NOT NULL` on it do, so a lookup by Id or by name reads every record of the object ([Salesforce](../connectors/salesforce.md)). |
 | DynamoDB | Of the conditions joined by the top-level `AND`, only the partition key's equality with a constant and, beside it, one comparison of the sort key with a constant move, as the key condition of a `Query`. Every other condition stays in DuckDB. Without the partition key's equality, the scan reads every item of the table ([DynamoDB](../connectors/dynamodb.md)). |
 
 For example, on PostgreSQL, where `score` is a `real` column:

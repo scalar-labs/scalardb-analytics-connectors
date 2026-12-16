@@ -9,10 +9,10 @@ with the same meaning.
 [^soql]: SOQL is Salesforce's query language. The connector runs it through
     the REST API's Query resource.
 
-::: warning Text, Id, and reference filters read every record
-A filter on a text, Id, or reference field never runs at Salesforce, because
-Salesforce compares those fields differently ([Types](#types)). A lookup by
-Id or by name, such as `Id = '...'` or `LastName = 'Smith'`, therefore reads
+::: warning Text, Id, and reference comparisons read every record
+A comparison on a text, Id, or reference field never runs at Salesforce,
+because Salesforce compares those fields differently ([Types](#types)); only
+`IS NULL` and `IS NOT NULL` on them do. A lookup by Id or by name, such as `Id = '...'` or `LastName = 'Smith'`, therefore reads
 every record of the object and filters them in the query engine. Each page of
 the result is a separate REST API request, so a large object takes many
 requests. Combine such a filter with `AND` and a date, datetime, number, or

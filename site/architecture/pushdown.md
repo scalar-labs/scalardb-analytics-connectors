@@ -241,9 +241,11 @@ again at execution. See
 
 **Planning can do I/O.** A connector may query the source's catalog from
 inside the engine's optimizer callback, because the facts it needs are known
-only after it sees the offered plan. The library bounds planning with a
-timeout it fixes for every connector; the caller passes none and cannot cancel
-it. See
+only after it sees the offered plan. The caller passes no timeout and cannot
+cancel planning. The developer documentation describes a timeout the library
+fixes for planning, but the library does not enforce one yet, so a catalog
+query that stalls during planning blocks the engine's optimizer until the
+source answers. See
 [Optimizer-time Data Source I/O](https://github.com/scalar-labs/scalardb-analytics-connectors/blob/main/docs/query-engine-pushdown.md#optimizer-time-data-source-io).
 
 **Planning and reading can run in different processes.** Engines such as

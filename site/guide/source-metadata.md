@@ -182,7 +182,11 @@ gives each function's signature and rules.
 7. **Free and close.** Free each result and error with the free function
    named for it, such as `table_metadata_result_free`,
    `source_metadata_differences_free`, and `error_free`. Then call
-   `session_close`, `data_source_close`, and `library_shutdown`.
+   `session_close` and `data_source_close`. Call `library_shutdown` only if
+   your application initialized the library in step 2, and only after every
+   Data Source in the process is closed: shutting down invalidates every
+   Data Source that is still open, including other components'. If another
+   component initialized the library, leave shutdown to it.
 
 The names in step 5 are the ones DuckDB shows: the namespace is the schema
 of the attached catalog, and the table name is the DuckDB table name. In the
