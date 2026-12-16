@@ -142,7 +142,9 @@ class ReadBehaviorsTest {
     // A table the Connector does not know is not read at all.
     assertTrue(
         failure("SELECT * FROM b.x.unknown")
-            .contains("ScalarDB Analytics could not plan a complete read of b.x.unknown"));
+            .contains(
+                "ScalarDB Analytics could not plan a read of b.x.unknown in catalog b: the"
+                    + " Connector did not plan any request"));
   }
 
   @Test
@@ -207,7 +209,8 @@ class ReadBehaviorsTest {
             CatalogConfiguration.read(
                 "b", new CaseInsensitiveStringMap(TestCatalogs.options("spark-behaviors"))),
             List.of(),
-            new StructType());
+            new StructType(),
+            LocalProgram.identity(List.of()));
     SparkConnectorException error =
         assertThrows(
             SparkConnectorException.class,
