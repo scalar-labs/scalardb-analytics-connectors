@@ -7,11 +7,10 @@ published for Scala 2.13 only, and the adapter's public API has no Scala types.
 
 The module loads and initializes the connector library in a Spark driver or
 executor, provides a read-only catalog of a Data Source's namespaces, tables,
-and schemas, and reads tables with complete pushdown: a read with filters and
-projection on one table is one request to the Connector, planned on the driver
-and read on an executor through the Arrow C Data Interface. Partial pushdown,
-which runs part of a request in Spark, follows in
-[#67](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/67).
+and schemas, and reads tables: a read with filters and projection on one table
+is one request to the Connector, planned on the driver and read on an executor
+through the Arrow C Data Interface, with the part the Connector leaves to a
+local plan run by the adapter over the remote rows.
 
 ## Library initialization
 
@@ -294,31 +293,61 @@ statistics; those are not planned.
   in Spark.
 - **Columns.** The plan outputs the columns Spark needs, each with its whole
   type; a query that needs none, such as `count(*)`, reads one column.
-- **Complete pushdown only.** The adapter adopts a planned result without a
-  local plan. When the Connector leaves part of the request to a local plan,
-  which the adapter does not run yet
-  ([#67](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/67)),
-  or cannot plan it, the adapter offers less, in this order, and adopts the
-  first complete result:
-  1. the needed columns of the rows that satisfy every translated filter;
-  2. the needed columns of every row, if there are filters;
-  3. the whole table, of whose columns Spark keeps the needed ones.
+- **Planned results.** The adapter adopts a planned result it can install:
+  a complete pushdown, or a partial one whose local plan it can run
+  ([Applying a planned result](../../docs/adapter-implementation.md#applying-a-planned-result)).
+  The local plan, `Project? -> Filter? -> RemoteResult`, runs in the reader
+  on each executor, over the remote output's Arrow batches: the filter
+  selects rows and the projection makes the scan's columns of the remote
+  ones, without copying the values it passes through. This includes the
+  fully local fallback, where the Connector reads the table remotely and
+  leaves the whole filter and projection local: the table is read once, by
+  the adopted remote execution.
 
-  Every filter is applied by Spark, so each of these reads gives the query's
-  rows; a later one only reads more from the Data Source. If none is
-  complete, the query fails with `SparkConnectorException` ("could not plan a
-  complete read"). A planning error, such as `timeout` or `connection`, fails
+  The adapter runs these local expressions, with their Substrait meaning
+  over Analytics types
+  ([Comparison](../../docs/analytics-types.md#comparison)):
+
+  | Substrait | In the reader |
+  | --- | --- |
+  | column reference | a top-level column of the remote output that has a Spark type |
+  | literal | a value of the type of the operand it is compared with, or of its output column |
+  | `equal`, `not_equal`, `lt`, `lte`, `gt`, `gte` | for the comparisons the adapter offers for the type (above); null when an operand is null |
+  | `is_null`, `is_not_null` | of any column; never null |
+  | `and`, `or`, `not` | three-valued: `false AND null` is false, `true OR null` is true, `NOT null` is null |
+
+  Each comparison compares as its Analytics type defines, over the Spark
+  values: -0 equals +0 and NaN equals NaN after every other number, text by
+  UTF-8 bytes (code points), binary by unsigned bytes, Time by its
+  fixed-width text, unsigned integers in their wider Spark type.
+
+  A result whose local plan has anything else (another function, a cast, a
+  comparison of two literals, a comparison of a type the adapter does not
+  compare, a literal that is not a value of its type, a column Spark has no
+  type for), or whose remote plan is not a read with direct column
+  references, is rejected: its remote execution is closed and nothing of it
+  is kept. The adapter then offers the next request:
+  1. the needed columns of the rows that satisfy every translated filter;
+  2. the needed columns of every row, if there are filters.
+
+  Every filter is applied by Spark too, so either read gives the query's
+  rows. If neither is adopted, the query fails with
+  `SparkConnectorException` ("could not plan a read"). A result that breaks
+  the contract (a local plan over something other than the remote result,
+  output columns other than the requested ones) fails the query rather than
+  being rejected. A planning error, such as `timeout` or `connection`, fails
   the query with its kind.
 - The scan's description, which Spark shows in `EXPLAIN` and its UI, names the
-  filters the adopted request applies and the columns it reads:
+  filters of the adopted request, the columns its remote plan reads, and the
+  operators of its local plan, outermost first:
 
   ```text
-  ScalarDBAnalyticsScan pg.public.orders PushedPredicates: [amount > 100, status = 'open'], ReadColumns: [id, amount, status]
+  ScalarDBAnalyticsScan pg.public.orders PushedPredicates: [amount > 100, status = 'open'], ReadColumns: [id, amount, status], LocalPlan: []
   ```
 
-  `WholeTable` marks the third request. Spark asks the scan builder which
-  predicates it pushed before the scan is planned, so Spark's own log lists
-  those the adapter offered.
+  `LocalPlan: [Project, Filter]` is a fully local fallback. Spark asks the
+  scan builder which predicates it pushed before the scan is planned, so
+  Spark's own log lists those the adapter offered.
 
 ### Reading on executors
 
@@ -490,9 +519,20 @@ names.
     refusal: every offered plan is planned, which validates it, and the
     condition the test Connector returns in its local plan is compared with
     the offered one;
-  - the fallback: the test Connector plans only reads of the whole table, so
-    every query with a filter or projection reads the whole table, and Spark's
-    results are checked for each filter form;
+  - local plans: the test Connector plans only reads of the whole table, so
+    every query with a filter or projection runs a local projection, or the
+    fully local fallback, over one read; the reader's own rows are checked,
+    before Spark filters again, for each offered filter form of each type
+    with the row of nulls, and over many batches; the `unlowerable` table's
+    result is rejected and the request without filters adopted; a complete
+    result, which the test Connector gives only for a bare read, is read
+    through the reader;
+  - the lowering of hand-built remote and local plans that the test
+    Connector cannot produce: remote projections whose positions differ from
+    the base schema's, renamed columns, local projections with expressions,
+    functions declared under other anchors, every rejection and every
+    contract break; and the evaluation of each comparison (NaN, -0, code
+    points, unsigned bytes) and of three-valued logic;
   - conversions the test Connector's values do not reach: extremes and
     negative values of unsigned integers, Decimal32, Decimal64, and negative
     scales, several rows, and conversions inside arrays, maps, and structs;
