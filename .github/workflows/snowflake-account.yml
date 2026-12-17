@@ -64,7 +64,7 @@ jobs:
       # this workflow saves no cache of its own.
       - uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-checks-${{ hashFiles('flake.nix', 'flake.lock', 'devshell.toml', 'packaging/dependencies.json') }}
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-checks-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**', 'devshell.toml', 'packaging/dependencies.json') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-checks-
       # The fixture uses the user's default warehouse and role and creates a
       # database of its own, as the enterprise repository's CI does.
