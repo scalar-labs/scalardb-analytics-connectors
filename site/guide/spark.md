@@ -179,7 +179,7 @@ ATTACH.
 | `option.<name>` | The connection option `<name>` | The connector's default, if it has one |
 | `connectionTimeout` | The limit on connecting while the Data Source and its sessions open ([Timeouts](#timeouts)) | `30s` |
 | `metadataTimeout` | The limit on each namespace list, table list, and table description ([Timeouts](#timeouts)) | `60s` |
-| `readTimeout` | The limit on each read, from its first row to its end ([Timeouts](#timeouts)) | `24h` |
+| `readTimeout` | The limit on each read, from the task's first request for rows until the read ends ([Timeouts](#timeouts)) | `24h` |
 
 - `connector` and the timeout keys match in any case. An option's name is
   passed as it is spelled, and must be spelled as the connector names it.
@@ -333,9 +333,9 @@ A query reads a table of the catalog as it reads any Spark table:
 SELECT id, amount FROM pg.public.orders WHERE amount > 100 AND status = 'open';
 ```
 
-Each read of a table is one request to the connector. The driver plans it,
-and one task on an executor reads it, so a query that reads several tables
-reads them in parallel.
+Each scan of a table is planned on the driver and read by one task on an
+executor, as one result from the connector, so a query that reads several
+tables reads them in parallel.
 
 ### Planning on the driver
 
@@ -582,7 +582,7 @@ each type and its comparison rules mean. The columns of the table below:
 | Byte, SmallInt, Int, BigInt | ByteType, ShortType, IntegerType, LongType | None | Equality and ordering |
 | UnsignedByte, UnsignedSmallInt, UnsignedInt | ShortType, IntegerType, LongType | Spark has no unsigned integers. The next wider signed type holds every value, but no longer says that values are never negative. | Equality and ordering, with a constant in the unsigned range |
 | UnsignedBigInt | DecimalType(20, 0) | Spark's widest integer is signed 64-bit. A 20-digit decimal holds every value, but is no longer an integer type. | Equality and ordering, with a constant in the unsigned range |
-| Float, Double | FloatType, DoubleType | None | Equality and ordering: Spark also has NaN equal NaN and order after every other value, and -0 equal +0 |
+| Float, Double | FloatType, DoubleType | None | Equality and ordering: Spark compares as the type does, with NaN equal to NaN and after every other value, and -0 equal to +0 |
 | Decimal(p, s), p ≤ 38, s ≥ 0 | DecimalType(p, s) | None | Equality and ordering |
 | Decimal(p, s), s < 0, p − s ≤ 38 | DecimalType(p − s, 0) | The declared precision[^negative-scale] | None |
 | Decimal(p, s), p > 38 or p − s > 38 | Not mapped | Left out of the table's schema[^wide-decimal] | — |
