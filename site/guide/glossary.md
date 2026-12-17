@@ -9,14 +9,18 @@ that explains the term.
 
 One source you configure with connection options, such as one PostgreSQL
 database or one Salesforce org. The DuckDB extension attaches each Data Source
-as one catalog. See [Using with DuckDB](./duckdb.md#attaching-a-data-source).
+as one catalog, and so does the Spark adapter. See
+[Using with DuckDB](./duckdb.md#attaching-a-data-source) and
+[Configuring a catalog](./spark.md#configuring-a-catalog).
 
 ### Namespace
 
 A group of tables at the source, identified by the names that lead to it,
 such as a PostgreSQL schema. Every Salesforce object is in the one namespace
-`sobjects`, and every DynamoDB table in the one namespace `default`. In DuckDB, each namespace is a schema of the attached catalog. See
-[Schemas and tables](./duckdb.md#schemas-and-tables).
+`sobjects`, and every DynamoDB table in the one namespace `default`. In DuckDB, each namespace is a schema of the attached catalog, and in Spark
+a namespace of the catalog. See
+[Schemas and tables](./duckdb.md#schemas-and-tables) and
+[Namespaces and tables](./spark.md#namespaces-and-tables).
 
 ### Analytics type
 
