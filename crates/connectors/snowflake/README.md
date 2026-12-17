@@ -256,12 +256,12 @@ such as `NUMBER(38,0)`, `TEXT(16777216) COLLATE 'en-ci'`, or
 | --- | --- | --- | --- |
 | `NUMBER(p,s)`, including `INT`, `BIGINT`, and the other integer aliases as `NUMBER(38,0)` | `Decimal(p, s)` | The same | Comparisons with a `Decimal` of the same precision and scale |
 | `FLOAT` (every alias, 64-bit) | `Double` | The same: NaN equals NaN and is larger than any other value, and -0 equals 0 | Comparisons with a `Double` |
-| `TEXT` without a collation, including `CHAR(n)` | `Text` | The same: UTF-8 bytes, and trailing spaces count; `CHAR` values are not padded | Comparisons with `Text`, on tables, not views |
+| `TEXT` without a collation, including `CHAR(n)` | `Text` | The same: UTF-8 bytes, and trailing spaces count; `CHAR` values are not padded | Comparisons with `Text`, on `BASE TABLE`s and `EVENT TABLE`s only |
 | `TEXT` with a collation | `Text` | Every collation specification folds case or accents, ignores trailing spaces (`rtrim`), or orders by locale | None |
 | `BINARY` | `Blob` | The same | None |
 | `BOOLEAN` | `Boolean` | The same | Comparisons with a `Boolean` |
 | `DATE` | `Date` | The same | Comparisons with a `Date` from 0001-01-01 to 9999-12-31 |
-| `TIME(p)` | `Time`; a value with digits below a microsecond is a `data` error; covered only for p 0, 3, 6, or 9 ([Coverage](#coverage)) | The same | None |
+| `TIME(p)` | `Time` for p 0, 3, 6, or 9, and not mapped at other precisions; a value with digits below a microsecond is a `data` error | The same | None |
 | `TIMESTAMP_NTZ(p)` | `Timestamp`; as `TIME` | The same | Comparisons with a `Timestamp` in years 1 to 9999 |
 | `TIMESTAMP_LTZ(p)` | `TimestampTz` (the instant); as `TIME` | The same: by instant | Comparisons with a `TimestampTz` in years 1 to 9999 |
 | `TIMESTAMP_TZ(p)` | `TimestampTz` (the instant; the offset is lost); as `TIME` | The same: by instant | Comparisons with a `TimestampTz` in years 1 to 9999 |
@@ -273,8 +273,7 @@ outside the years 1677 to 2262 ([Coverage](#coverage)). This is decided:
 Analytics times and timestamps hold microseconds, and truncating the digits
 below a microsecond would lose data without a trace, while leaving
 precisions 7 to 9 unsupported would leave most Snowflake timestamp columns
-unreadable. `TIME(p)` at a precision other than 0, 3, 6, or 9 is mapped but
-not covered.
+unreadable. `TIME(p)` at a precision other than 0, 3, 6, or 9 is not mapped.
 
 Not mapped, as decided for this version: the semi-structured `VARIANT`,
 `OBJECT`, and `ARRAY`, which the driver returns as pretty-printed JSON text
@@ -332,7 +331,7 @@ The values that cannot be carried exactly, and are `data` errors:
 
 | Offered work | Runs remotely when |
 | --- | --- |
-| Projection | Always, as plain columns |
+| Projection | It selects plain columns, and no filter stays local below it |
 | Filter | The whole filter is AND, OR, and NOT of the comparisons the Type mapping section lists and `IS [NOT] NULL`, each between a column and a constant or column of the same type; otherwise the whole filter stays local |
 
 Literals state their type: decimals with their scale; floating-point values
