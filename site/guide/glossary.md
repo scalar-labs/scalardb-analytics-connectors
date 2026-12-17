@@ -81,8 +81,9 @@ joins and aggregation. See [Pushdown](./pushdown.md#what-stays-in-duckdb).
 
 The component that connects one query engine to the connector API library. It
 offers the engine's work to connectors and maps Analytics types to the
-engine's types. The DuckDB extension is the DuckDB adapter. See
-[Using with DuckDB](./duckdb.md) and
+engine's types. The DuckDB extension is the DuckDB adapter, and a jar is the
+Spark adapter. See [Using with DuckDB](./duckdb.md),
+[Using with Spark](./spark.md), and
 [Writing an engine adapter](../architecture/writing-an-adapter.md).
 
 ## Query work

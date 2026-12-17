@@ -46,7 +46,10 @@ export default defineConfig({
 			},
 			{
 				text: "Query engines",
-				items: [{ text: "Using with DuckDB", link: "/guide/duckdb" }],
+				items: [
+					{ text: "Using with DuckDB", link: "/guide/duckdb" },
+					{ text: "Using with Spark", link: "/guide/spark" },
+				],
 			},
 			{
 				text: "Connectors",
