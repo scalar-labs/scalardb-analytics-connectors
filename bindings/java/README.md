@@ -177,6 +177,23 @@ if (result.kind() == PushdownResult.Kind.PLANNED) {
   whose `close()` releases it. When it throws, it leaves nothing to release:
   the structure stays released. A structure that still holds a live stream is
   refused and left as it is, rather than overwritten.
+- Arrow Java reads Decimal32 and Decimal64 values wrong. A batch carries an
+  Analytics `Decimal(p, s)` in the narrowest Arrow decimal that holds it
+  ([Analytics types](../../docs/analytics-types.md)): Decimal32 up to 9
+  digits and Decimal64 up to 18, which the MySQL, PostgreSQL, Oracle, SQL
+  Server, and Salesforce connectors return. Every Arrow Java release up to
+  20.0.0, including 18.1.0 and 18.3.0, which Spark 4.0 and 4.1 ship, imports
+  both into its 128-bit `DecimalVector` over the 4- or 8-byte values. The
+  vector's accessors, and readers built on them such as Spark's
+  `ArrowColumnVector`, read 16 bytes per value, so values come out wrong
+  without an error, and can include bytes past the column's values; only
+  nulls are right. Read such a column, at any depth, from its data buffer at
+  its own width: value `i` is the unscaled `getDataBuffer().getInt(i * 4)`
+  for Decimal32 or `getDataBuffer().getLong(i * 8)` for Decimal64, so
+  `BigDecimal.valueOf(unscaled, scale)`, and `isNull(i)` still tells nulls.
+  Tell the widths apart by the field's `ArrowType.Decimal.getBitWidth()`:
+  the vector is a `DecimalVector` for 32, 64, and 128 bits. Decimal128 and
+  Decimal256 read correctly.
 - The query is sent at the first pull, and the timeout counts from there.
   `Operation.cancel()` stops the read from any thread, including a first pull
   waiting for the Data Source; a read cancelled before its first pull sends
@@ -218,4 +235,6 @@ library that returns malformed metadata results, pushdown results, and reads
 that the JNI library rejects each one and frees it. Each test class runs in a JVM of its own,
 because loading and initialization are once per process. The tests consume
 read streams through Arrow Java's C Data interface and build offered plans
-with Substrait's Java protobuf classes; both are test dependencies only.
+with Substrait's Java protobuf classes; both are test dependencies only. A
+test reads Decimal32 and Decimal64 columns, and fails once an Arrow Java
+version reads them correctly through `DecimalVector`.
