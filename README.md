@@ -172,14 +172,10 @@ CI builds and checks the package of every platform for each pull request and
 workspace version publishes the packages as a GitHub Release, whose notes
 are that version's section of `CHANGELOG.md`. After the release, roll over
 the `Next release` milestone as described in
-[Issue workflow](docs/issue-workflow.md#at-each-release). The library ships
-the connectors that `connector-api` has features for on the platforms
-`packaging/dependencies.json` declares them for: the SQL Server through ODBC
-connector ships on Linux only, and the Oracle connector on none yet. That file
-also declares the dependencies they ship
-([Packaging](packaging/README.md)). The packages are built with
-`packaging/package.sh`: on macOS in the flake's `package` shell, which holds
-only what that script needs, and for Linux in
+[Issue workflow](docs/issue-workflow.md#at-each-release). What the packages
+ship is described in [Packaging](packaging/README.md). The packages are
+built with `packaging/package.sh`: on macOS in the flake's `package` shell,
+which holds only what that script needs, and for Linux in
 a manylinux_2_28 container that `packaging/linux/package.sh` starts with
 Docker, for the Docker engine's architecture. Each is checked unpacked on its
 own platform with `packaging/test/run-check.sh`, as CI does; from a host that
