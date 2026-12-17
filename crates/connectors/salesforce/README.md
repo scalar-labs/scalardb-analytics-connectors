@@ -119,8 +119,9 @@ has the primary key `Id`, the unique constraint `Email`, and the foreign key
 targets of `WhoId`. This example is the conformance fixture's mock org, not an
 org read with API version 62.0.
 
-The document's shape can change between connector versions, so a stored
-document is compared only with one from the same connector version.
+The document's shape can change between connector versions. Source metadata
+stored before such a change cannot be compared with newly retrieved source
+metadata ([Comparing table metadata](../../../docs/connector-contract.md#comparing-table-metadata)).
 
 ## Type mapping
 

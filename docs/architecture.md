@@ -84,16 +84,25 @@ The Rust workspace has the following dependency direction:
 ~~~text
 connector-api
     |
-    +--> connector-postgresql --+--> connector-sql ----+
-    |                           |                      |
-    |                           +--> connector-adbc ---+
-    |                                                  v
-    +--> connector-mysql ------> connector-sql    connector-sdk <-- connector-odbc
-    |                                                  |
-    +------------------------------------------------->|
-                                                       v
-                                                analytics-types
+    +--> connector-postgresql ------+--> connector-sql -------------+
+    |                               +--> connector-adbc ------------+
+    +--> connector-mysql -----------+--> connector-sql              |
+    |                               +--> connector-adbc             |
+    +--> connector-sqlserver-odbc --+--> connector-sql              |
+    |                               +--> connector-odbc ------------+
+    +--> connector-oracle ----------+--> connector-sql              |
+    |                               +--> connector-odbc             |
+    +--> connector-salesforce ------+--> connector-salesforce-client|
+    +--> connector-dynamodb                                         |
+    |                                                               v
+    +---------------------------------------------------------> connector-sdk
+                                                                    |
+                                                                    v
+                                                             analytics-types
 ~~~
+
+Each connector also depends on `connector-sdk` and `analytics-types`
+directly; the diagram shows the shared layers each one adds.
 
 Query Engine adapters sit outside the Rust workspace, in their Query Engine's
 language, and depend only on the C API that `connector-api` exports, as any
@@ -129,7 +138,9 @@ formats implement that contract without becoming a Data Source-specific layer.
 | analytics-types | The source-independent Analytics schema model, validation, Arrow conversion, and extension encodings |
 | connector-sdk | Data Source-independent behavior and the interface used by Connector implementations |
 | connector-adbc | Shared ADBC-based access behavior |
+| connector-odbc | Shared ODBC-based access behavior and the ODBC driver manager it links |
 | connector-sql | Behavior shared by SQL-family connectors |
+| connector-salesforce-client | The Salesforce REST API client the Salesforce connector reads through |
 | Connector | One supported system's catalog interpretation, type mappings, and Data Source-specific processing |
 | connector-api | C API implementation and assembly of the connector crates |
 | DuckDB adapter | DuckDB's catalog of attached Data Sources, scan planning and result adoption, and the Analytics-to-DuckDB type mapping |

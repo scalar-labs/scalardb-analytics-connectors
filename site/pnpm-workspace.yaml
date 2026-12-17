@@ -1,0 +1,4 @@
+allowBuilds:
+  # esbuild's install script only verifies the binary that its
+  # platform-specific optional dependency already provides.
+  esbuild: false
