@@ -77,7 +77,7 @@ carries it in `lib/`, and its C header in `include/`. See
 
 ### Query engine
 
-The system you run queries in, such as DuckDB. It reaches connectors through
+The system you run queries in, such as DuckDB or Spark. It reaches connectors through
 its engine adapter and runs the work that does not run at the source, such as
 joins and aggregation. See [Pushdown](./pushdown.md#what-stays-in-duckdb).
 

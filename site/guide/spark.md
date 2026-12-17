@@ -2,7 +2,10 @@
 
 The Spark adapter is a jar that adds Data Sources to Apache Spark as
 catalogs. Each catalog is one read-only Data Source, such as one PostgreSQL
-database or one Salesforce org, with its namespaces and tables.
+database or one Salesforce org, with its namespaces and tables. You query its
+tables with ordinary Spark SQL or DataFrames, and Spark runs filters and
+projections at the source when the connector can run them there
+([Pushdown](#pushdown)).
 
 ::: warning Access goes directly to the source
 The adapter reads directly from the source with the credentials you give it,
@@ -14,13 +17,6 @@ would instead plan with the table metadata stored in its
 [Physical Catalog](./glossary.md#physical-catalog) when a Data Source was
 registered, and ScalarDB Analytics' authentication and authorization would
 decide what a user sees.
-:::
-
-::: warning In development: tables cannot be read yet
-This version of the adapter lists a Data Source's namespaces and tables and
-describes each table, but does not read tables. Spark refuses a query that
-reads one while it analyzes the query, with
-`UNSUPPORTED_FEATURE.TABLE_OPERATION`.
 :::
 
 ::: warning Only Spark 4.0 and 4.1, on Java 17 or later
@@ -183,6 +179,7 @@ ATTACH.
 | `option.<name>` | The connection option `<name>` | The connector's default, if it has one |
 | `connectionTimeout` | The limit on connecting while the Data Source and its sessions open ([Timeouts](#timeouts)) | `30s` |
 | `metadataTimeout` | The limit on each namespace list, table list, and table description ([Timeouts](#timeouts)) | `60s` |
+| `readTimeout` | The limit on each read, from its first row to its end ([Timeouts](#timeouts)) | `24h` |
 
 - `connector` and the timeout keys match in any case. An option's name is
   passed as it is spelled, and must be spelled as the connector names it.
@@ -214,6 +211,24 @@ connector's `private_key` is one it misses. For each secret option set that
 the regex does not match, the catalog logs a warning that names the key.
 Extend the regex when the application starts, such as by appending
 `|private_key`; it cannot be changed later.
+:::
+
+::: warning Credentials travel to the executors
+Each executor opens the Data Source with the catalog's connection options,
+which the driver sends inside each task: the Spark configuration of an
+executor may not hold them. Spark serializes tasks and may keep them in its
+block manager on local disk. Enable Spark's RPC encryption, so that the
+credentials never cross the network in clear, and the encryption of local
+disk I/O:
+
+```properties
+spark.authenticate            = true
+spark.network.crypto.enabled  = true
+spark.io.encryption.enabled   = true
+```
+
+Without these, anyone who can read the network between the driver and the
+executors, or the executors' local directories, can read the credentials.
 :::
 
 ::: info A SQL user can define a catalog
@@ -301,19 +316,147 @@ so the error leaves it out.
 ### Freshness
 
 Nothing is cached. Each time Spark looks up a table, the catalog reads its
-metadata again, so a query sees the source's current columns.
+metadata again, so a query sees the source's current columns. A table whose
+columns change at the source between planning and reading fails the read
+with the `does not exist` or `schema mismatch` kind; run the query again.
 
 Each catalog keeps its own sessions with the Data Source, so that requests
 from several threads run at once. Each `SparkSession` has catalogs of its own,
 with Data Sources of their own. Spark never closes a catalog, so the Data
 Sources close when the Spark application ends.
 
+## Reading tables
+
+A query reads a table of the catalog as it reads any Spark table:
+
+```sql
+SELECT id, amount FROM pg.public.orders WHERE amount > 100 AND status = 'open';
+```
+
+Each read of a table is one request to the connector. The driver plans it,
+and one task on an executor reads it, so a query that reads several tables
+reads them in parallel.
+
+### Planning on the driver
+
+Spark hands the scan of a table its filters and the columns the query needs.
+The adapter offers them to the connector as one request, and the connector
+returns how much of it runs at the source ([Pushdown](#pushdown)). The
+adapter plans each scan once, when Spark first needs it, on a session of the
+catalog. A scan Spark builds only to ask for statistics, as
+`DESCRIBE TABLE EXTENDED` does, is not planned.
+
+### Reading on executors
+
+The driver sends the planned read to the executor in the task, with the
+catalog's connector, connection options, and timeouts. The task initializes
+the executor's connector API library if no one has
+([Library settings](#library-settings)), opens the Data Source, reads, and
+closes the Data Source when the task ends, however it ends. The executor
+never plans again.
+
+::: warning The same jar on the driver and the executors
+A planned read is valid only for the version of the connector API library
+that planned it. Load the same adapter jar, and the same `libraryFile` if you
+set one, on the driver and on every executor.
+:::
+
+Rows arrive in Arrow batches and become Spark columnar batches, without a
+copy where Spark reads the Arrow data as the mapped type
+([Type mapping](#type-mapping)).
+
+A read that fails fails its task with `SparkConnectorException`, as the
+catalog's errors do ([What fails](#what-fails)):
+
+```text
+ScalarDB Analytics could not read pg.public.orders in catalog pg: connection: ... (Data Source code 08006)
+```
+
+Rows the read returned before the error are discarded with the task.
+
+## Pushdown
+
+A filter and the choice of columns may run at the source, so that the source
+sends fewer rows and columns ([Pushdown](./pushdown.md)). A pushdown never
+changes the rows a query returns: Spark applies every filter again after the
+scan, whether or not it ran at the source.
+
+### What the adapter offers
+
+Each filter Spark hands to the scan is offered whole or not at all:
+
+| Spark predicate | Offered |
+| --- | --- |
+| `=`, `<>`, `<`, `<=`, `>`, `>=` | Between a column and a constant of the column's Spark type, or between two columns of one Analytics type, where the type mapping offers the comparison ([Type mapping](#type-mapping)) |
+| `<=>` | With a null constant, as `IS NULL`; with another constant, as `IS NOT NULL` and `=` |
+| `IN` | As `=` with each value; not offered when a value is null |
+| `IS NULL`, `IS NOT NULL` | On a column of any type |
+| `AND`, `OR`, `NOT` | When every part is offered |
+
+Not offered, and so applied by Spark alone:
+
+- comparisons with a null constant;
+- casts and functions, such as `LIKE` and other string predicates;
+- fields inside a struct;
+- constants a column's type does not hold, such as a negative number for an
+  unsigned column;
+- a comparison of a column with a constant of another type, which Spark
+  compares through a cast.
+
+::: details Limits on very large filters
+Long `IN` lists and many filters are offered as balanced trees of `OR` and
+`AND`. A filter whose parts nest more than 16 deep, such as an `IN` list of
+more than 32,768 values, is not offered. Of a scan's filters, at most the
+first 256 that can be offered are.
+:::
+
+The columns offered are the ones the query needs. A query that needs none,
+such as `SELECT count(*)`, reads one column.
+
+### When the connector cannot take the whole request
+
+This version of the adapter uses only a connector's answer that runs the
+whole request at the source. When the connector would leave part of it to
+the engine, or cannot plan it, the adapter offers less, in this order, and
+uses the first answer that runs at the source:
+
+1. The needed columns of the rows that satisfy every offered filter.
+2. The needed columns of every row, when the query has filters.
+3. Every column of every row. Spark keeps the needed columns.
+
+Each of these gives the query's rows, because Spark applies every filter; a
+later one only reads more from the source. When the connector takes none of
+them, the query fails with `SparkConnectorException`
+(`could not plan a complete read`). A planning error, such as `connection`,
+fails the query with its kind.
+
+::: tip A filter that cannot run whole at the source
+When a connector can run only part of a query's filter at the source, it
+leaves the rest to the engine, and the adapter falls back to reading every
+row. On PostgreSQL, one condition that cannot run there is enough; on
+Salesforce and DynamoDB, any condition beyond the ones they run at the source
+([How much of a filter moves](./pushdown.md#how-much-of-a-filter-moves)).
+:::
+
+### Seeing what ran at the source
+
+The scan's description, which `EXPLAIN` and Spark's UI show, names the
+filters of the request the adapter used and the columns it reads:
+
+```text
+ScalarDBAnalyticsScan pg.public.orders PushedPredicates: [amount > 100, status = 'open'], ReadColumns: [id, amount, status]
+```
+
+`WholeTable` at the end marks the third request. When an earlier request was
+not used, the driver log says which request was used, at INFO.
+
 ## What fails
 
 | Statement | Result |
 | --- | --- |
 | Writes and DDL | Fail: the catalog is read-only |
-| Reads of a table | Refused while Spark analyzes the query (`UNSUPPORTED_FEATURE.TABLE_OPERATION`), in this version |
+| Streaming reads | Refused: a table supports batch reads only |
+| A read of a table with no column that has a Spark type | Fails |
 | A use of a catalog whose options are invalid or whose Data Source cannot be opened | Fails, naming the key or the error's kind |
 
 A failed connector request throws
@@ -358,58 +501,77 @@ override it for a particular error.
 
 ## Timeouts
 
-Two catalog options limit how long a request to the Data Source may take.
+Three catalog options limit how long a request to the Data Source may take.
 Each is a positive Spark time string, such as `30s`, `500ms`, or `5min`; a
 number alone is milliseconds.
 
 | Catalog option | Limits | Default |
 | --- | --- | --- |
-| `connectionTimeout` | Connecting while the Data Source and its sessions open | `30s` |
+| `connectionTimeout` | Connecting while the Data Source and its sessions open, on the driver and in each reading task | `30s` |
 | `metadataTimeout` | Each namespace list, table list, and table description | `60s` |
+| `readTimeout` | Each read, from the task's first request for rows until the read ends | `24h` |
 
 ```properties
 spark.sql.catalog.pg.metadataTimeout = 2min
 ```
 
-A request over its limit fails with the `timeout` kind.
+A request over its limit fails with the `timeout` kind. The pushdown
+requests that plan a read on the driver
+([Planning on the driver](#planning-on-the-driver)) have no limit: the
+adapter passes them no timeout.
 
-::: warning Cancelling a query does not cancel a catalog request
-Spark gives a catalog call no way to be cancelled, so cancelling a query does
-not stop a request already sent to the Data Source. The request ends when the
-source answers or its limit passes. Connecting cannot be cancelled at all.
+When Spark kills a task, as when a job is cancelled, the adapter cancels the
+task's read, also while the read waits for the source. It checks every
+100 ms whether Spark killed a reading task.
+
+::: warning Cancelling a query does not cancel planning or catalog requests
+Spark gives catalog calls and planning on the driver no way to be cancelled,
+so cancelling a query does not stop such a request already sent to the Data
+Source. The request ends when the source answers or its limit, if it has
+one, passes. Connecting cannot be cancelled at all.
 :::
 
 ## Type mapping
 
 Each [Analytics type](./analytics-types.md) maps to one Spark type, the same
-on Spark 4.0 and 4.1. **Loss** says what the Spark type does not keep.
+on Spark 4.0 and 4.1. Read [Analytics types](./analytics-types.md) for what
+each type and its comparison rules mean. The columns of the table below:
 
-| Analytics type | Spark type | Loss |
-| --- | --- | --- |
-| Boolean | BooleanType | None |
-| Byte, SmallInt, Int, BigInt | ByteType, ShortType, IntegerType, LongType | None |
-| UnsignedByte, UnsignedSmallInt, UnsignedInt | ShortType, IntegerType, LongType | Spark has no unsigned integers. The next wider signed type holds every value, but no longer says that values are never negative. |
-| UnsignedBigInt | DecimalType(20, 0) | Spark's widest integer is signed 64-bit. A 20-digit decimal holds every value, but is no longer an integer type. |
-| Float, Double | FloatType, DoubleType | None |
-| Decimal(p, s), p ≤ 38, s ≥ 0 | DecimalType(p, s) | None |
-| Decimal(p, s), s < 0, p − s ≤ 38 | DecimalType(p − s, 0) | The declared precision[^negative-scale] |
-| Decimal(p, s), p > 38 or p − s > 38 | Not mapped | Left out of the table's schema[^wide-decimal] |
-| Text | StringType | None |
-| Blob | BinaryType | None |
-| Date | DateType | None |
-| Time | StringType | The time-of-day type: the value is the text `HH:mm:ss.SSSSSS`[^time] |
-| Timestamp | TimestampNTZType | None |
-| TimestampTz | TimestampType | None; Spark shows the instant in the session time zone |
-| Duration | DayTimeIntervalType(DAY, SECOND) | None: microseconds, as Spark reads a duration |
-| Interval | CalendarIntervalType | Nanoseconds are truncated to microseconds |
-| Array(T) | ArrayType of T's type, with the element nullability | As T |
-| Map(K, V) | MapType of K's and V's types, with the value nullability | As K and V |
-| Struct(...) | StructType of the fields' types, with their names and nullability | As each field |
-| Uuid | StringType | The type's meaning; the values are strings |
-| Json | StringType | The JSON type; the text is kept |
-| Enum | StringType | The member set and order |
-| Year | ShortType | The meaning of a year |
-| TimeWithTimeZone | StringType | The time-of-day meaning; the text is kept |
+- **Loss**: what the Spark type does not keep.
+- **Offered to the connector**: the comparisons the adapter may hand to the
+  connector, between a column and a constant or between two columns
+  ([What the adapter offers](#what-the-adapter-offers)). The adapter offers
+  a comparison only where Spark compares the mapped type as the
+  [Analytics comparison](./analytics-types.md#comparison-rules) does, so that
+  it means the same at the source and in Spark. `IS NULL` and `IS NOT NULL`
+  are offered for every type.
+
+| Analytics type | Spark type | Loss | Offered to the connector |
+| --- | --- | --- | --- |
+| Boolean | BooleanType | None | Equality and ordering |
+| Byte, SmallInt, Int, BigInt | ByteType, ShortType, IntegerType, LongType | None | Equality and ordering |
+| UnsignedByte, UnsignedSmallInt, UnsignedInt | ShortType, IntegerType, LongType | Spark has no unsigned integers. The next wider signed type holds every value, but no longer says that values are never negative. | Equality and ordering, with a constant in the unsigned range |
+| UnsignedBigInt | DecimalType(20, 0) | Spark's widest integer is signed 64-bit. A 20-digit decimal holds every value, but is no longer an integer type. | Equality and ordering, with a constant in the unsigned range |
+| Float, Double | FloatType, DoubleType | None | Equality and ordering: Spark also has NaN equal NaN and order after every other value, and -0 equal +0 |
+| Decimal(p, s), p ≤ 38, s ≥ 0 | DecimalType(p, s) | None | Equality and ordering |
+| Decimal(p, s), s < 0, p − s ≤ 38 | DecimalType(p − s, 0) | The declared precision[^negative-scale] | None |
+| Decimal(p, s), p > 38 or p − s > 38 | Not mapped | Left out of the table's schema[^wide-decimal] | — |
+| Text | StringType | None | Equality and ordering, under Spark's default collation, `UTF8_BINARY`[^collation] |
+| Blob | BinaryType | None | Equality and ordering |
+| Date | DateType | None | Equality and ordering |
+| Time | StringType | The time-of-day type: the value is the text `HH:mm:ss.SSSSSS`[^time] | Equality and ordering, with a constant in the form `HH:mm:ss.SSSSSS`[^time-constant] |
+| Timestamp | TimestampNTZType | None | Equality and ordering |
+| TimestampTz | TimestampType | None; Spark shows the instant in the session time zone | Equality and ordering |
+| Duration | DayTimeIntervalType(DAY, SECOND) | None: microseconds, as Spark reads a duration | Equality and ordering |
+| Interval | CalendarIntervalType | Nanoseconds are truncated to microseconds | None: Spark does not compare intervals |
+| Array(T) | ArrayType of T's type, with the element nullability | As T | None |
+| Map(K, V) | MapType of K's and V's types, with the value nullability | As K and V | None |
+| Struct(...) | StructType of the fields' types, with their names and nullability | As each field | None |
+| Uuid | StringType | The type's meaning; the values are strings | Equality, with a constant in the canonical lowercase form |
+| Json | StringType | The JSON type; the text is kept | Equality: the text is compared |
+| Enum | StringType | The member set and order | Equality, with a member's label |
+| Year | ShortType | The meaning of a year | Equality |
+| TimeWithTimeZone | StringType | The time-of-day meaning; the text is kept | None: text equality differs from the type's for text in another form |
 
 An Array, Map, or Struct with a part that has no Spark type, such as an Array
 of Decimal(50, 2), has no Spark type either, and its column is left out of
@@ -421,3 +583,7 @@ the table's schema.
 [^wide-decimal]: Spark decimals hold at most 38 digits.
 [^time]: Spark 4.0 has no time-of-day type. The fixed width of the text keeps
     the order and equality of the times.
+[^collation]: Under `UTF8_BINARY`, Spark compares text by its UTF-8 bytes, as
+    Text compares. The table's text columns have that collation.
+[^time-constant]: A constant in another form, such as `'10:20:30'`, compares
+    differently as text, so its comparison is not offered and runs in Spark.

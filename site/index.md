@@ -22,7 +22,7 @@ features:
     link: /guide/source-metadata
     linkText: About source metadata
   - title: For the engine you run
-    details: The same connectors serve whichever query engine you use. DuckDB is supported today, with one package per platform.
+    details: The same connectors serve whichever query engine you use. DuckDB is supported today, with one package per platform, and Spark support is in development.
     link: /guide/getting-started
     linkText: Get started with DuckDB
   - title: Open and extensible

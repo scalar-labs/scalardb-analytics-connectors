@@ -3,8 +3,8 @@
 An engine adapter connects one query engine to every connector. It lives
 under `adapters/<engine>`, in the engine's language, and depends only on the
 C API of the connector API library. The DuckDB adapter is the one adapter
-that queries Data Sources today, and this page uses it as the worked example.
-A [Spark adapter](../guide/spark.md) is in development.
+in the distribution package today, and this page uses it as the worked
+example. A [Spark adapter](../guide/spark.md) is in development.
 
 ::: tip The full conventions
 This page is a guide. The binding conventions are in
@@ -180,8 +180,8 @@ hook for offering regions and installing results:
 | DataFusion | `TableProvider::scan` with projection, filters, and limit | Scan-local requests fit. Aggregation and joins need a custom optimizer rule. |
 | DuckDB | Table functions with projected columns and pushed filters | Scan-local projection and filter fit. Aggregation, joins, and arbitrary local plans need an optimizer extension. |
 
-Only the DuckDB row is implemented; the others are future integration
-requirements. Source:
+The DuckDB row is implemented, and the Spark row for filters and columns on
+one table; the rest are future integration requirements. Source:
 [Expected Query Engine extension points](https://github.com/scalar-labs/scalardb-analytics-connectors/blob/main/docs/query-engine-pushdown.md#expected-query-engine-extension-points).
 
 ## Worked example: the DuckDB adapter
