@@ -269,7 +269,7 @@ error.
 
 | Offered work | Runs remotely when |
 | --- | --- |
-| Projection | Always, as plain columns |
+| Projection | It selects plain columns, and no filter stays local below it |
 | Filter | The whole filter is AND, OR, and NOT of the comparisons the Type mapping section lists and `IS [NOT] NULL`, each between a column and a constant or column of the same type; otherwise the whole filter stays local |
 
 Literals state their type: integers with their suffix, decimals with their
