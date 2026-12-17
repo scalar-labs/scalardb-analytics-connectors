@@ -198,7 +198,7 @@ and MIT Kerberos, is built from those unmodified sources once, by
 which publishes the artifacts with the sources as GitHub Releases. No build
 here builds such a dependency: `package.sh` fetches the artifact of the
 release `<dependency>-<version>[-r<revision>]` and checks it against the hash
-declared under `artifacts`, and the development shell (`flake.nix`) takes the
+declared under `artifacts`, and the development shell (`nix/protobuf.nix`) takes the
 same artifact of protobuf. Third-party builds (distribution packages,
 conda-forge) are not used.
 
