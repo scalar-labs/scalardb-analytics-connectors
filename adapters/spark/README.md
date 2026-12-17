@@ -336,8 +336,8 @@ statistics; those are not planned.
   `SparkConnectorException` ("could not plan a read"). A result that breaks
   the contract (a local plan over something other than the remote result,
   output columns other than the requested ones) fails the query rather than
-  being rejected. A planning error, such as `timeout` or `connection`, fails
-  the query with its kind.
+  being rejected. A planning error, such as `connection`, fails the query
+  with its kind. Planning requests have no time limit.
 - The scan's description, which Spark shows in `EXPLAIN` and its UI, names the
   filters of the adopted request, the columns its remote plan reads, and the
   operators of its local plan, outermost first:
@@ -369,8 +369,9 @@ statistics; those are not planned.
   there until the stream ends. A read over its limit fails with the `timeout`
   kind.
 - When Spark kills a task, as when a job is cancelled, the adapter cancels its
-  read within 100 ms, also while a pull waits for the Data Source: Spark's
-  interrupt does not reach a call waiting in native code.
+  read, also while a pull waits for the Data Source: Spark's interrupt does
+  not reach a call waiting in native code, so the adapter checks every 100 ms
+  whether Spark killed a reading task.
 - A failed read fails the task with `SparkConnectorException`, whose message
   has the error's kind and the Data Source code, as the catalog's errors do:
 
