@@ -249,6 +249,11 @@ public final class Session implements AutoCloseable {
    * structured error is {@link Operation#error()}. The read is complete only when the stream ends
    * without one.
    *
+   * <p>A decimal of precision up to 9 arrives as Arrow Decimal32 and up to 18 as Decimal64. Arrow
+   * Java, up to at least 20.0.0, imports both into its 128-bit {@code DecimalVector}, whose
+   * accessors then return wrong values without an error. Read such a column from the vector's data
+   * buffer at its own width, 4 or 8 bytes per unscaled value, as the binding's README describes.
+   *
    * @param timeout the limit on the read, rounded up to whole milliseconds; it counts from the
    *     first pull until the stream ends, so a read may be started long before it is pulled; a read
    *     that exceeds it fails with {@link ErrorKind#TIMEOUT}
