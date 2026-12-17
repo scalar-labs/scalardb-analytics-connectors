@@ -498,6 +498,15 @@
             ] ++ pkgs.lib.optionals pkgs.stdenv.isDarwin [ pkgs.libiconv ];
           };
 
+          # What the documentation site (site/) needs to build.
+          devShells.docs = pkgs.mkShellNoCC {
+            name = "scalardb-analytics-connectors-docs";
+            packages = [
+              pkgs.nodejs
+              pkgs.pnpm
+            ];
+          };
+
           devShells.msrv = pkgs.mkShellNoCC {
             name = "scalardb-analytics-connectors-msrv";
             shellHook = ''
