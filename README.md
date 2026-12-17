@@ -33,6 +33,7 @@ crates/connectors/         Connector implementations
 crates/connector-api/      C API implementation and connector assembly
 adapters/duckdb/           DuckDB Query Engine adapter (C++, CMake), outside the Cargo workspace
 packaging/                 Distribution package build and check
+bench/                     Benchmarks against DuckDB's own extensions (Python)
 ```
 
 Dependencies point inward in this order:
@@ -109,6 +110,9 @@ nix develop --command cmake -S adapters/duckdb -B target/duckdb-adapter -G Ninja
 nix develop --command cmake --build target/duckdb-adapter
 nix develop --command ctest --test-dir target/duckdb-adapter --output-on-failure
 ```
+
+The [benchmark](bench/README.md) compares the DuckDB adapter with DuckDB's
+own extension for a Data Source; it runs by hand.
 
 ## Documentation site
 

@@ -1,6 +1,6 @@
 [devshell]
 name = "scalardb-analytics-connectors"
-packages = ["cargo-deny", "cargo-sweep", "nodejs", "pnpm"]
+packages = ["cargo-deny", "cargo-sweep", "nodejs", "pnpm", "python3", "uv"]
 
 [[commands]]
 name = "docs"
