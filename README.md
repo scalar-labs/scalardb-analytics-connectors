@@ -173,8 +173,10 @@ workspace version publishes the packages as a GitHub Release, whose notes
 are that version's section of `CHANGELOG.md`. After the release, roll over
 the `Next release` milestone as described in
 [Issue workflow](docs/issue-workflow.md#at-each-release). The library ships
-the connectors that `connector-api` has features for, and the
-dependencies they ship are declared in `packaging/dependencies.json`
+the connectors that `connector-api` has features for on the platforms
+`packaging/dependencies.json` declares them for: the SQL Server through ODBC
+connector ships on Linux only, and the Oracle connector on none yet. That file
+also declares the dependencies they ship
 ([Packaging](packaging/README.md)). The packages are built with
 `packaging/package.sh`: on macOS in the flake's `package` shell, which holds
 only what that script needs, and for Linux in
