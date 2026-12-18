@@ -188,8 +188,9 @@ public final class Session implements AutoCloseable {
   /**
    * Plans one pushdown request: one complete offered region as a serialized Substrait {@code Plan}
    * ("Read request" in the connector contract, and "Building offered plans" in the adapter
-   * conventions). Planning may query the Data Source; the library bounds it with a timeout of its
-   * own, and it cannot be cancelled.
+   * conventions). Planning may query the Data Source. It takes no timeout and cannot be cancelled:
+   * the connector contract describes a planning timeout that the library fixes, but the library
+   * does not enforce one yet, so planning has no time limit.
    *
    * @return the planned or unsupported result; a planned result's {@link RemoteExecution} is the
    *     caller's to close
