@@ -36,7 +36,7 @@ crates/connectors/         Connector implementations
 crates/connector-api/      C API implementation and connector assembly
 crates/connector-api-jni/  JNI layer of the Java binding, a caller of the C API
 adapters/duckdb/           DuckDB Query Engine adapter (C++, CMake), outside the Cargo workspace
-adapters/spark/            Spark Query Engine adapter (Java, Gradle), outside the Cargo workspace
+adapters/spark/            Spark Query Engine adapter (Java, a project of the root Gradle build), outside the Cargo workspace
 bindings/java/             Java binding of the C API (Java, a project of the root Gradle build), outside the Cargo workspace
 packaging/                 Distribution package build and check
 ```
@@ -127,11 +127,12 @@ the test library and the JNI library and runs the Java tests against them:
 nix develop --command gradle :scalardb-analytics-connector:build
 ```
 
-The Spark adapter's build includes the Java binding's and tests the adapter on
-each Spark release line in local mode:
+The Spark adapter is the project `:scalardb-analytics-connectors-spark`, which
+depends on the binding's project and uses the binding's test libraries. Its
+build tests the adapter on each Spark release line in local mode:
 
 ```sh
-nix develop --command gradle -p adapters/spark build
+nix develop --command gradle :scalardb-analytics-connectors-spark:build
 ```
 
 ## Documentation site

@@ -118,8 +118,9 @@ jobs:
           restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-checks-
       - name: Prepare development shell
         run: nix develop --command true
-      # Builds the connector libraries for the tests through the included
-      # binding build, then compiles, tests, and packs the adapter for each
-      # Spark line.
+      # Builds the connector libraries for the tests through the binding's
+      # project, then compiles, tests, and packs the adapter for each Spark
+      # line. Only the adapter's project is built: the checks job builds and
+      # tests the binding.
       - name: Build and test Spark adapter
-        run: nix develop --command gradle -p adapters/spark build --console=plain
+        run: nix develop --command gradle :scalardb-analytics-connectors-spark:build --console=plain

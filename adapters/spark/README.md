@@ -83,13 +83,16 @@ classpath that also holds the libraries, as in the tests.
 ## Building and testing
 
 ```sh
-nix develop --command gradle -p adapters/spark build
+nix develop --command gradle :scalardb-analytics-connectors-spark:build
 ```
 
-- The build includes the binding's Gradle build (`bindings/java`) and depends on
-  it by its coordinates. It compiles the same sources once per Spark line,
-  against `spark-sql_2.13` of that line, which is `compileOnly` because a
-  cluster provides Spark, Scala, and SLF4J.
+- Run from the repository root: the adapter is the project
+  `:scalardb-analytics-connectors-spark` of the root Gradle build
+  (`settings.gradle.kts`), which has no wrapper, and depends on the binding's
+  project, `:scalardb-analytics-connector` (`bindings/java`).
+- The build compiles the same sources once per Spark line, against
+  `spark-sql_2.13` of that line, which is `compileOnly` because a cluster
+  provides Spark, Scala, and SLF4J.
 - Each line gets a jar, `build/libs/scalardb-analytics-connectors-spark-<line>_2.13.jar`,
   and a test task, `testSpark40` or `testSpark41`.
 - The development shell registers the Java 17 toolchain with Gradle.

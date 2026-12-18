@@ -23,7 +23,7 @@ The distribution package does not carry the Spark adapter yet. Build it from
 the repository, in its development shell:
 
 ```sh
-nix develop --command gradle -p adapters/spark build
+nix develop --command gradle :scalardb-analytics-connectors-spark:build
 ```
 
 | Spark line | Jar |
