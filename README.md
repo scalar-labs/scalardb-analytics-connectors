@@ -117,12 +117,12 @@ nix develop --command ctest --test-dir target/duckdb-adapter --output-on-failure
 ```
 
 The Gradle build runs from the repository root (`settings.gradle.kts`) with the
-development shell's Gradle; there is no wrapper. The Java binding's build
-builds the test library and the JNI library and runs the Java tests against
-them:
+development shell's Gradle; there is no wrapper. The Java binding is the
+project `:scalardb-analytics-connector`, built by its path. Its build builds
+the test library and the JNI library and runs the Java tests against them:
 
 ```sh
-nix develop --command gradle build
+nix develop --command gradle :scalardb-analytics-connector:build
 ```
 
 ## Documentation site

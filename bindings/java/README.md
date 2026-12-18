@@ -258,18 +258,19 @@ nix develop --command gradle :scalardb-analytics-connector:build
 ```
 
 The build has no Gradle wrapper: Gradle comes from the development shell,
-whose flake sets the version of every tool. The build compiles and tests with the Java 11 toolchain that the development
-shell registers with Gradle. The tests build `libconnector_api` and
-`libconnector_api_jni` into the repository's `target/test-library`:
-`libconnector_api` is the test library, built by `cargo build-test-library`
-(`.cargo/config.toml`), which the DuckDB adapter's tests share. They put both
-on the test classpath where the jar carries them, and open the connector
-library both as a file and as a bundled resource. They also build a connector
-library that returns malformed metadata results, pushdown results, and reads
+whose flake sets the version of every tool. The build compiles and tests with
+the Java 11 toolchain that the development shell registers with Gradle. The
+tests build `libconnector_api` and `libconnector_api_jni` into the
+repository's `target/test-library`: `libconnector_api` is the test library,
+built by `cargo build-test-library` (`.cargo/config.toml`), which the DuckDB
+adapter's tests share. They put both on the test classpath where the jar
+carries them, and open the connector library both as a file and as a bundled
+resource. They also build a connector library that returns malformed metadata
+results, pushdown results, and reads
 (`crates/connector-api-jni/examples/misbehaving_connector_api.rs`), to check
-that the JNI library rejects each one and frees it. Each test class runs in a JVM of its own,
-because loading and initialization are once per process. The tests consume
-read streams through Arrow Java's C Data interface and build offered plans
-with Substrait's Java protobuf classes; both are test dependencies only. A
-test reads Decimal32 and Decimal64 columns, and fails once an Arrow Java
-version reads them correctly through `DecimalVector`.
+that the JNI library rejects each one and frees it. Each test class runs in a
+JVM of its own, because loading and initialization are once per process. The
+tests consume read streams through Arrow Java's C Data interface and build
+offered plans with Substrait's Java protobuf classes; both are test
+dependencies only. A test reads Decimal32 and Decimal64 columns, and fails
+once an Arrow Java version reads them correctly through `DecimalVector`.
