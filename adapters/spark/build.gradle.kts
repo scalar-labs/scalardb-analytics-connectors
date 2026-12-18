@@ -83,7 +83,7 @@ val sparkJvmOptions = listOf(
 // specification version that the library's Rust `substrait` crate pins
 // (v0.69.0): the published Java artifacts no longer have that version's
 // extension URIs. The development shell names the definitions, as for the
-// DuckDB adapter (flake.nix); protoc comes from Maven Central.
+// DuckDB adapter (nix/substrait-proto.nix); protoc comes from Maven Central.
 val substraitProtoDirectory: String? = System.getenv("SUBSTRAIT_PROTO_DIR")
 val protoc: Configuration by configurations.creating
 val protobufJava: Configuration by configurations.creating
