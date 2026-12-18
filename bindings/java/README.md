@@ -194,7 +194,10 @@ if (result.kind() == PushdownResult.Kind.PLANNED) {
   Tell the widths apart by the field's `ArrowType.Decimal.getBitWidth()`:
   the vector is a `DecimalVector` for 32, 64, and 128 bits. Decimal128 and
   Decimal256 read correctly.
-- The query is sent at the first pull, and the timeout counts from there.
+- The query is sent at the first pull, and the timeout counts from there
+  until the stream ends. A scan whose time cannot be bounded can start
+  without one, `startRead(remoteExecution, address)`, as `openDataSource`
+  can, and is stopped by a cancel.
   `Operation.cancel()` stops the read from any thread, including a first pull
   waiting for the Data Source; a read cancelled before its first pull sends
   nothing. A pull that fails carries only the connector's message; the
@@ -211,7 +214,10 @@ if (result.kind() == PushdownResult.Kind.PLANNED) {
   to pull and release, and its next pull fails with `INVALID_STATE`.
   `Operation.close()` cancels a running read first, so a pull blocked in
   another thread returns. Once the session is closed, though, the library
-  refuses to cancel its operations, and such a pull ends only at its timeout.
+  refuses to cancel its operations, and such a pull ends only at its timeout,
+  or, for a read without one, when the Data Source returns. Making a close
+  stop the read is tracked in
+  [#92](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/92).
 - The plans hold the request's literals and an unsupported reason may hold
   Data Source text, so `toString` prints neither.
 

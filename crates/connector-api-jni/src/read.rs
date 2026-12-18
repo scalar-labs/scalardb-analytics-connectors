@@ -50,7 +50,7 @@ use crate::{
 /// returns the operation handle.
 ///
 /// Java passes open handles, held open for the call, a nonzero address, and a
-/// timeout of at least 1 ms.
+/// timeout that is not negative; 0 sets no limit.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_scalar_db_analytics_connector_NativeMethods_readStart<'local>(
     mut env: EnvUnowned<'local>,

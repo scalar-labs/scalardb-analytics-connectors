@@ -226,6 +226,17 @@ public final class Session implements AutoCloseable {
   }
 
   /**
+   * Starts a read of a remote execution with no limit on its time, into a caller-allocated {@code
+   * ArrowArrayStream}, and returns its operation. A read without a timeout runs until its stream
+   * ends or is released, or until {@link Operation#cancel()} stops it.
+   *
+   * @see #startRead(RemoteExecution, Duration, long)
+   */
+  public Operation startRead(RemoteExecution remoteExecution, long arrowArrayStreamAddress) {
+    return read(remoteExecution, 0, arrowArrayStreamAddress);
+  }
+
+  /**
    * Starts a read of a remote execution into a caller-allocated {@code ArrowArrayStream}, and
    * returns its operation. The read is validated now and sent to the Data Source at the stream's
    * first pull ("Requests and results" in the connector contract). Every batch has the remote
@@ -269,7 +280,13 @@ public final class Session implements AutoCloseable {
   public Operation startRead(
       RemoteExecution remoteExecution, Duration timeout, long arrowArrayStreamAddress) {
     Objects.requireNonNull(remoteExecution, "remoteExecution");
-    long milliseconds = timeoutMilliseconds(timeout);
+    return read(remoteExecution, timeoutMilliseconds(timeout), arrowArrayStreamAddress);
+  }
+
+  /** Starts a read; a timeout of 0 sets no limit. */
+  private Operation read(
+      RemoteExecution remoteExecution, long timeoutMilliseconds, long arrowArrayStreamAddress) {
+    Objects.requireNonNull(remoteExecution, "remoteExecution");
     if (arrowArrayStreamAddress == 0) {
       throw new IllegalArgumentException("the ArrowArrayStream address is 0");
     }
@@ -279,7 +296,7 @@ public final class Session implements AutoCloseable {
                 remote ->
                     NativeHandle.adopt(
                         NativeMethods.readStart(
-                            session, remote, milliseconds, arrowArrayStreamAddress),
+                            session, remote, timeoutMilliseconds, arrowArrayStreamAddress),
                         Operation::new,
                         operation -> {
                           // The operation did not reach the caller, so neither may its stream,
@@ -290,9 +307,8 @@ public final class Session implements AutoCloseable {
   }
 
   /**
-   * Returns a positive request timeout in milliseconds, rounded up. The contract has the caller
-   * specify a timeout per request ("Cancellation and timeouts"), so the C API's 0, no limit, is not
-   * offered.
+   * Returns a positive request timeout in milliseconds, rounded up. The C API's 0, no limit, is
+   * offered for a read by the overload of {@link #startRead} without a timeout.
    */
   private static long timeoutMilliseconds(Duration timeout) {
     Objects.requireNonNull(timeout, "timeout");
