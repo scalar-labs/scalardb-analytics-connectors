@@ -281,11 +281,10 @@ after an earlier expression was accepted. See
 [Integration tests](https://github.com/scalar-labs/scalardb-analytics-connectors/blob/main/docs/adapter-implementation.md#integration-tests).
 :::
 
-The DuckDB adapter builds against the library with the connectors its tests
-open:
+The DuckDB adapter's build first builds the library with the connectors its
+tests open (`cargo build-test-library`), then the adapter against it:
 
 ```sh
-nix develop --command cargo build -p connector-api --features test-connector,postgresql
 nix develop --command cmake -S adapters/duckdb -B target/duckdb-adapter -G Ninja
 nix develop --command cmake --build target/duckdb-adapter
 nix develop --command ctest --test-dir target/duckdb-adapter --output-on-failure

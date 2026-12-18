@@ -25,17 +25,32 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# The connector API library built by Cargo; its features decide which
-# Connectors the tests can open.
-set(SCALARDB_ANALYTICS_CONNECTOR_LIBRARY
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../target/debug/${CMAKE_SHARED_LIBRARY_PREFIX}connector_api${CMAKE_SHARED_LIBRARY_SUFFIX}"
-    CACHE FILEPATH "The connector-api shared library that the loadable extension and the tests link")
-if(NOT EXISTS "${SCALARDB_ANALYTICS_CONNECTOR_LIBRARY}")
-  message(FATAL_ERROR "build the connector API library first: ${SCALARDB_ANALYTICS_CONNECTOR_LIBRARY}")
-endif()
 option(SCALARDB_ANALYTICS_DISTRIBUTION
   "Build only the loadable extension for the distribution package: it finds the connector API library in ../lib, carries DuckDB, protobuf and abseil inside, and takes DuckDB from its pinned release files instead of the development environment and protobuf and abseil from CMAKE_PREFIX_PATH"
   OFF)
+
+# The connector API library that the loadable extension and the tests link.
+# For the distribution package, packaging/package.sh builds it and passes it.
+# Otherwise it is the test library, which `cargo build-test-library`
+# (.cargo/config.toml) builds with the Connectors the tests open, and which the
+# Java binding's tests share; the build runs it before linking.
+if(SCALARDB_ANALYTICS_DISTRIBUTION)
+  set(SCALARDB_ANALYTICS_CONNECTOR_LIBRARY "" CACHE FILEPATH
+      "The connector-api shared library that the loadable extension links")
+  if(NOT EXISTS "${SCALARDB_ANALYTICS_CONNECTOR_LIBRARY}")
+    message(FATAL_ERROR "SCALARDB_ANALYTICS_CONNECTOR_LIBRARY must name the built connector API library")
+  endif()
+else()
+  set(SCALARDB_ANALYTICS_CONNECTOR_LIBRARY
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../target/test-library/debug/${CMAKE_SHARED_LIBRARY_PREFIX}connector_api${CMAKE_SHARED_LIBRARY_SUFFIX}")
+  add_custom_target(connector_api_test_library
+    COMMAND cargo build-test-library
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
+    BYPRODUCTS "${SCALARDB_ANALYTICS_CONNECTOR_LIBRARY}"
+    COMMENT "Building the connector API test library"
+    USES_TERMINAL
+    VERBATIM)
+endif()
 
 if(SCALARDB_ANALYTICS_DISTRIBUTION)
   include(FetchContent)
@@ -135,6 +150,15 @@ target_link_libraries(scalardb_analytics_duckdb PUBLIC substrait_proto)
 add_library(scalardb_analytics_connectors_extension SHARED src/extension.cpp)
 target_link_libraries(scalardb_analytics_connectors_extension PRIVATE
   scalardb_analytics_duckdb "${SCALARDB_ANALYTICS_CONNECTOR_LIBRARY}")
+if(NOT SCALARDB_ANALYTICS_DISTRIBUTION)
+  add_dependencies(scalardb_analytics_connectors_extension connector_api_test_library)
+  # CMake finds a linked library's directory for the run-time search path by
+  # reading the library, which the build makes only after configuring.
+  get_filename_component(SCALARDB_ANALYTICS_CONNECTOR_LIBRARY_DIR
+    "${SCALARDB_ANALYTICS_CONNECTOR_LIBRARY}" DIRECTORY)
+  set_target_properties(scalardb_analytics_connectors_extension PROPERTIES
+    BUILD_RPATH "${SCALARDB_ANALYTICS_CONNECTOR_LIBRARY_DIR}")
+endif()
 set_target_properties(scalardb_analytics_connectors_extension PROPERTIES
   OUTPUT_NAME scalardb_analytics_connectors
   PREFIX ""
@@ -228,7 +252,10 @@ target_include_directories(scalardb_analytics_duckdb_tests PRIVATE src)
 # initialized the library before, as an application that owns it does.
 target_compile_definitions(scalardb_analytics_duckdb_tests PRIVATE
   SCALARDB_ANALYTICS_EXTENSION_FILE="$<TARGET_FILE:scalardb_analytics_connectors_extension>")
-add_dependencies(scalardb_analytics_duckdb_tests scalardb_analytics_connectors_extension)
+add_dependencies(scalardb_analytics_duckdb_tests
+  scalardb_analytics_connectors_extension connector_api_test_library)
+set_target_properties(scalardb_analytics_duckdb_tests PROPERTIES
+  BUILD_RPATH "${SCALARDB_ANALYTICS_CONNECTOR_LIBRARY_DIR}")
 add_test(NAME scalardb_analytics_duckdb_tests COMMAND scalardb_analytics_duckdb_tests)
 
 # The loadable extension in the DuckDB CLI, end to end against PostgreSQL.

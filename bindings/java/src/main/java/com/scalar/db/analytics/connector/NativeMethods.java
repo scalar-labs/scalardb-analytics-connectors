@@ -92,7 +92,7 @@ final class NativeMethods {
   /**
    * {@code read_start} into the released {@code ArrowArrayStream} at {@code stream}; returns the
    * operation handle. On success the stream is the caller's; on failure nothing is left to release,
-   * and a structure that holds a live stream is refused untouched.
+   * and a structure that holds a live stream is refused untouched. A timeout of 0 sets no limit.
    */
   static native long readStart(
       long session, long remoteExecution, long timeoutMilliseconds, long stream);
