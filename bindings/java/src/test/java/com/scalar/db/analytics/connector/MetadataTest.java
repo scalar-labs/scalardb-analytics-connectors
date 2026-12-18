@@ -308,6 +308,25 @@ class MetadataTest {
   }
 
   @Test
+  void requestsWithoutATimeoutReturnTheSameResults() {
+    assertEquals(
+        session.listNamespaces(NameFilter.all(), TIMEOUT),
+        session.listNamespaces(NameFilter.all()));
+    assertEquals(
+        session.listTables(NameFilter.all(), NameFilter.all(), TIMEOUT),
+        session.listTables(NameFilter.all(), NameFilter.all()));
+    List<List<String>> tables = List.of(List.of("test", "public", "orders"));
+    assertEquals(session.readTableMetadata(tables, TIMEOUT), session.readTableMetadata(tables));
+    try (Cancellation cancellation = LIBRARY.createCancellation()) {
+      assertEquals(4, session.listTables(NameFilter.all(), NameFilter.all(), cancellation).size());
+      assertEquals(
+          session.listNamespaces(NameFilter.all()),
+          session.listNamespaces(NameFilter.all(), cancellation));
+      assertEquals(1, session.readTableMetadata(tables, cancellation).records().size());
+    }
+  }
+
+  @Test
   void inputTheCApiRejectsIsAnInvalidRequest() {
     ConnectorException noNames =
         assertThrows(
@@ -340,6 +359,19 @@ class MetadataTest {
     assertThrows(
         NullPointerException.class,
         () -> session.listNamespaces(NameFilter.all(), TIMEOUT, null));
+    assertThrows(NullPointerException.class, () -> session.listNamespaces(null));
+    assertThrows(
+        NullPointerException.class,
+        () -> session.listNamespaces(NameFilter.all(), (Duration) null));
+    assertThrows(
+        NullPointerException.class,
+        () -> session.listNamespaces(NameFilter.all(), (Cancellation) null));
+    assertThrows(
+        NullPointerException.class,
+        () -> session.listTables(NameFilter.all(), NameFilter.all(), (Cancellation) null));
+    assertThrows(
+        NullPointerException.class,
+        () -> session.readTableMetadata(List.of(List.of("test", "a")), (Cancellation) null));
     // The session is still usable.
     assertEquals(4, session.listTables(NameFilter.all(), NameFilter.all(), TIMEOUT).size());
   }

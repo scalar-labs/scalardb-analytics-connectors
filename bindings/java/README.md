@@ -114,6 +114,11 @@ try (Cancellation cancellation = library.createCancellation()) {
   `ConnectorException` of kind `TIMEOUT` or `CANCELLATION`. A cancellation is
   never reset, and may serve requests on several sessions
   ([Cancellation and timeouts](../../docs/connector-contract.md#cancellation-and-timeouts)).
+  Each request also has an overload without a timeout, such as
+  `listNamespaces(NameFilter.all())` or
+  `readTableMetadata(tables, cancellation)`, which sets no limit, as
+  `openDataSource` can; such a request runs until it returns or its
+  cancellation stops it.
 - A request holds its session and cancellation open until it returns, so
   `close()` of either from another thread waits for it: cancel first. Making
   a close stop the running request is tracked in
