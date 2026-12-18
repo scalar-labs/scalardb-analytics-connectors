@@ -41,15 +41,16 @@ jobs:
           df -h /
       - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31
       # The development shells, which cache.nixos.org does not fully provide:
-      # flake.nix fetches the Rust toolchains, pinned release files such as
-      # DuckDB's and the prebuilt protobuf, and the unfree ODBC drivers for
-      # SQL Server and Oracle, none of which it holds. Only main
+      # the flake (flake.nix and nix/) fetches the Rust toolchains, pinned
+      # release files such as DuckDB's and the prebuilt protobuf, and the
+      # unfree ODBC drivers for SQL Server and Oracle, none of which it holds.
+      # Only main
       # saves the cache, which pull requests restore. It is saved as soon as
       # the shells are ready, so a later failing step does not lose it.
       - id: nix-cache
         uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('flake.nix', 'flake.lock', 'devshell.toml', 'packaging/dependencies.json') }}
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**', 'devshell.toml', 'packaging/dependencies.json') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - name: Prepare development shells
         run: |
@@ -114,7 +115,7 @@ jobs:
       # several GB would compete with it for the repository's cache space.
       - uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-checks-${{ hashFiles('flake.nix', 'flake.lock', 'devshell.toml', 'packaging/dependencies.json') }}
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-checks-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**', 'devshell.toml', 'packaging/dependencies.json') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-checks-
       - name: Prepare development shell
         run: nix develop --command true
