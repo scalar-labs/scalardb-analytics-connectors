@@ -37,7 +37,7 @@ crates/connector-api/      C API implementation and connector assembly
 crates/connector-api-jni/  JNI layer of the Java binding, a caller of the C API
 adapters/duckdb/           DuckDB Query Engine adapter (C++, CMake), outside the Cargo workspace
 adapters/spark/            Spark Query Engine adapter (Java, Gradle), outside the Cargo workspace
-bindings/java/             Java binding of the C API (Java, Gradle), outside the Cargo workspace
+bindings/java/             Java binding of the C API (Java, a project of the root Gradle build), outside the Cargo workspace
 packaging/                 Distribution package build and check
 ```
 
@@ -106,21 +106,25 @@ nix develop .#msrv --command cargo build --workspace --all-targets
 nix develop .#msrv --command cargo test --workspace
 ```
 
-The DuckDB adapter builds against the C API library with the Connectors its
-tests open, and its PostgreSQL tests also need Docker:
+The DuckDB adapter's tests and the Java binding's tests share one build of the
+C API library, the test library, with the Connectors they open:
+`cargo build-test-library` (`.cargo/config.toml`) builds it into
+`target/test-library`, and both builds run it. The DuckDB adapter's PostgreSQL
+tests also need Docker:
 
 ```sh
-nix develop --command cargo build -p connector-api --features test-connector,postgresql
 nix develop --command cmake -S adapters/duckdb -B target/duckdb-adapter -G Ninja
 nix develop --command cmake --build target/duckdb-adapter
 nix develop --command ctest --test-dir target/duckdb-adapter --output-on-failure
 ```
 
-The Java binding's build builds the C API library and the JNI library and runs
-the Java tests against them:
+The Gradle build runs from the repository root (`settings.gradle.kts`) with the
+development shell's Gradle; there is no wrapper. The Java binding is the
+project `:scalardb-analytics-connector`, built by its path. Its build builds
+the test library and the JNI library and runs the Java tests against them:
 
 ```sh
-nix develop --command gradle -p bindings/java build
+nix develop --command gradle :scalardb-analytics-connector:build
 ```
 
 The Spark adapter's build includes the Java binding's and tests the adapter on

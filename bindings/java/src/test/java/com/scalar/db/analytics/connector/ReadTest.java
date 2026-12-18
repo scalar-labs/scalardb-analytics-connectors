@@ -61,14 +61,20 @@ class ReadTest {
     return ((PushdownResult.Planned) result).remoteExecution();
   }
 
-  /** A read started into an {@code ArrowArrayStream}, and an Arrow reader of the stream. */
+  /**
+   * A read started into an {@code ArrowArrayStream}, and an Arrow reader of the stream. A null
+   * timeout starts the read without one.
+   */
   private static final class Read implements AutoCloseable {
     final Operation operation;
     final ArrowReader reader;
 
     Read(Session session, RemoteExecution remoteExecution, Duration timeout) {
       try (ArrowArrayStream stream = ArrowArrayStream.allocateNew(ALLOCATOR)) {
-        operation = session.startRead(remoteExecution, timeout, stream.memoryAddress());
+        operation =
+            timeout == null
+                ? session.startRead(remoteExecution, stream.memoryAddress())
+                : session.startRead(remoteExecution, timeout, stream.memoryAddress());
         // Moves the stream into the reader and leaves the structure released.
         reader = Data.importArrayStream(ALLOCATOR, stream);
       }
@@ -203,6 +209,32 @@ class ReadTest {
   }
 
   @Test
+  void aReadWithoutATimeoutIsReadToTheEnd() throws Exception {
+    try (Session session = dataSource.openSession();
+        RemoteExecution remoteExecution = plan(session, "batches", "3");
+        Read read = new Read(session, remoteExecution, null)) {
+      assertEquals(List.of(List.of(0L), List.of(1L), List.of(2L)), read.all());
+      assertFalse(read.operation.error().isPresent());
+    }
+  }
+
+  @Test
+  void aReadWithoutATimeoutRunsUntilItIsCancelled() throws Exception {
+    try (Session session = dataSource.openSession();
+        RemoteExecution remoteExecution = plan(session, "test", "block");
+        Read read = new Read(session, remoteExecution, null)) {
+      Background<List<Long>> pull = new Background<>(read::next);
+      pull.awaitNative(PULL);
+      // Longer than the timeout that stops the same read in aReadThatExceedsItsTimeoutIsStopped.
+      LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(500));
+      pull.awaitNative(PULL);
+      read.operation.cancel();
+      assertThrows(IOException.class, pull::result);
+      assertEquals(ErrorKind.CANCELLATION, read.operation.error().orElseThrow().kind());
+    }
+  }
+
+  @Test
   void theTimeoutCountsFromTheFirstPull() throws Exception {
     try (Session session = dataSource.openSession();
         RemoteExecution remoteExecution = plan(session, "batches", "1");
@@ -332,6 +364,8 @@ class ReadTest {
       assertThrows(NullPointerException.class, () -> session.startRead(null, LONG, address));
       assertThrows(
           NullPointerException.class, () -> session.startRead(remoteExecution, null, address));
+      assertThrows(IllegalArgumentException.class, () -> session.startRead(remoteExecution, 0));
+      assertThrows(NullPointerException.class, () -> session.startRead(null, address));
       // A misaligned address is refused before anything is written.
       ConnectorException error =
           assertThrows(

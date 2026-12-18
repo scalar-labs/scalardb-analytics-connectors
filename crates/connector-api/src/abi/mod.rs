@@ -12,6 +12,8 @@
 //!
 //! - A function that can fail returns null on success, or an error the caller
 //!   frees with `error_free`.
+//! - A function writes its outputs only when it succeeds: a function that
+//!   fails writes none of its outputs.
 //! - Input text is a NUL-terminated UTF-8 `const char*`.
 //! - Output text is UTF-8 with a length and a NUL terminator after it; absent
 //!   output text has a null `data`.

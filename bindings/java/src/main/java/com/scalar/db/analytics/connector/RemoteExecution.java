@@ -14,7 +14,8 @@ import java.util.function.LongFunction;
  * version.
  *
  * <p>Neither the connector contract nor the C header lets several threads use one remote execution
- * at once, so it is used from one thread at a time. {@link #close()} may still be called from
+ * at once, so it is used from one thread at a time, until they do
+ * (scalar-labs/scalardb-analytics-connectors#94). {@link #close()} may still be called from
  * another thread: it waits for the call running on it, and calls after it throw {@link
  * IllegalStateException}. A read already started is not affected by the close.
  */
