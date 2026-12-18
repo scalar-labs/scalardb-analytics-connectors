@@ -24,14 +24,18 @@ import java.util.Objects;
  * keeps running ("Units and concurrency" in the connector contract). Plan on another session while
  * a read is open.
  *
- * <p><b>Metadata requests.</b> {@link #listNamespaces}, {@link #listTables}, and {@link #readTableMetadata} each send one
- * request and return its whole result, converted to Java objects; nothing of the library's result
- * stays behind ("Requests and results" and "Metadata requests" in the connector contract). A
- * request that fails throws, and returns nothing of what it read before.
+ * <p><b>Metadata requests.</b> {@link #listNamespaces}, {@link #listTables}, and {@link
+ * #readTableMetadata} each send one request and return its whole result, converted to Java
+ * objects; nothing of the library's result stays behind ("Requests and results" and "Metadata
+ * requests" in the connector contract). A request that fails throws, and returns nothing of what
+ * it read before.
  *
  * <ul>
  *   <li>Each takes a timeout, which counts from the call; a request that exceeds it is stopped and
- *       throws {@link ConnectorException} of kind {@link ErrorKind#TIMEOUT}.
+ *       throws {@link ConnectorException} of kind {@link ErrorKind#TIMEOUT}. Each also has an
+ *       overload without a timeout, which sets no limit on the request, as {@link
+ *       ConnectorLibrary#openDataSource(String, java.util.Map)} does on connecting; such a request
+ *       runs until it returns, or until its cancellation stops it.
  *   <li>Each may take a {@link Cancellation}, which another thread cancels to stop the request; the
  *       request then throws {@link ConnectorException} of kind {@link ErrorKind#CANCELLATION}, as
  *       does a request given a cancellation that was already cancelled, before anything is sent.
@@ -45,7 +49,9 @@ import java.util.Objects;
  *
  * <p>A request holds the session open, and its cancellation too, until it returns: {@link
  * #close()} or {@link Cancellation#close()} from another thread waits for it, so cancel a request
- * before closing what it uses.
+ * before closing what it uses. A close does not throw instead, because the caller could not close
+ * the handle then, and the library does not let a handle be freed while a call uses it. Making a
+ * close stop the running request is tracked in scalar-labs/scalardb-analytics-connectors#92.
  */
 public final class Session implements AutoCloseable {
   private final String connector;
@@ -58,12 +64,31 @@ public final class Session implements AutoCloseable {
   }
 
   /**
+   * Lists the namespaces whose names match a filter, with no limit on the request's time.
+   *
+   * @see #listNamespaces(NameFilter, Duration, Cancellation)
+   */
+  public List<NamespaceEntry> listNamespaces(NameFilter namespaces) {
+    return listNamespaces(namespaces, 0, null, false);
+  }
+
+  /**
+   * Lists the namespaces whose names match a filter, with a cancellation and no limit on the
+   * request's time.
+   *
+   * @see #listNamespaces(NameFilter, Duration, Cancellation)
+   */
+  public List<NamespaceEntry> listNamespaces(NameFilter namespaces, Cancellation cancellation) {
+    return listNamespaces(namespaces, 0, cancellation, true);
+  }
+
+  /**
    * Lists the namespaces whose names match a filter.
    *
    * @see #listNamespaces(NameFilter, Duration, Cancellation)
    */
   public List<NamespaceEntry> listNamespaces(NameFilter namespaces, Duration timeout) {
-    return listNamespaces(namespaces, timeout, null, false);
+    return listNamespaces(namespaces, timeoutMilliseconds(timeout), null, false);
   }
 
   /**
@@ -79,19 +104,43 @@ public final class Session implements AutoCloseable {
    */
   public List<NamespaceEntry> listNamespaces(
       NameFilter namespaces, Duration timeout, Cancellation cancellation) {
-    return listNamespaces(namespaces, timeout, cancellation, true);
+    return listNamespaces(namespaces, timeoutMilliseconds(timeout), cancellation, true);
   }
 
   private List<NamespaceEntry> listNamespaces(
-      NameFilter namespaces, Duration timeout, Cancellation cancellation, boolean cancellable) {
+      NameFilter namespaces,
+      long timeoutMilliseconds,
+      Cancellation cancellation,
+      boolean cancellable) {
     String[] filter = Objects.requireNonNull(namespaces, "namespaces").toArray();
     return List.of(
         request(
-            timeout,
+            timeoutMilliseconds,
             cancellation,
             cancellable,
             (session, milliseconds, cancel) ->
                 NativeMethods.namespaceList(session, filter, milliseconds, cancel)));
+  }
+
+  /**
+   * Lists the tables of the matching namespaces whose names match a filter, with no limit on the
+   * request's time.
+   *
+   * @see #listTables(NameFilter, NameFilter, Duration, Cancellation)
+   */
+  public List<TableEntry> listTables(NameFilter namespaces, NameFilter tables) {
+    return listTables(namespaces, tables, 0, null, false);
+  }
+
+  /**
+   * Lists the tables of the matching namespaces whose names match a filter, with a cancellation
+   * and no limit on the request's time.
+   *
+   * @see #listTables(NameFilter, NameFilter, Duration, Cancellation)
+   */
+  public List<TableEntry> listTables(
+      NameFilter namespaces, NameFilter tables, Cancellation cancellation) {
+    return listTables(namespaces, tables, 0, cancellation, true);
   }
 
   /**
@@ -100,7 +149,7 @@ public final class Session implements AutoCloseable {
    * @see #listTables(NameFilter, NameFilter, Duration, Cancellation)
    */
   public List<TableEntry> listTables(NameFilter namespaces, NameFilter tables, Duration timeout) {
-    return listTables(namespaces, tables, timeout, null, false);
+    return listTables(namespaces, tables, timeoutMilliseconds(timeout), null, false);
   }
 
   /**
@@ -117,20 +166,20 @@ public final class Session implements AutoCloseable {
    */
   public List<TableEntry> listTables(
       NameFilter namespaces, NameFilter tables, Duration timeout, Cancellation cancellation) {
-    return listTables(namespaces, tables, timeout, cancellation, true);
+    return listTables(namespaces, tables, timeoutMilliseconds(timeout), cancellation, true);
   }
 
   private List<TableEntry> listTables(
       NameFilter namespaces,
       NameFilter tables,
-      Duration timeout,
+      long timeoutMilliseconds,
       Cancellation cancellation,
       boolean cancellable) {
     String[] namespaceFilter = Objects.requireNonNull(namespaces, "namespaces").toArray();
     String[] tableFilter = Objects.requireNonNull(tables, "tables").toArray();
     return List.of(
         request(
-            timeout,
+            timeoutMilliseconds,
             cancellation,
             cancellable,
             (session, milliseconds, cancel) ->
@@ -139,12 +188,31 @@ public final class Session implements AutoCloseable {
   }
 
   /**
+   * Reads the metadata of tables, with no limit on the request's time.
+   *
+   * @see #readTableMetadata(List, Duration, Cancellation)
+   */
+  public TableMetadataResult readTableMetadata(List<List<String>> tables) {
+    return readTableMetadata(tables, 0, null, false);
+  }
+
+  /**
+   * Reads the metadata of tables, with a cancellation and no limit on the request's time.
+   *
+   * @see #readTableMetadata(List, Duration, Cancellation)
+   */
+  public TableMetadataResult readTableMetadata(
+      List<List<String>> tables, Cancellation cancellation) {
+    return readTableMetadata(tables, 0, cancellation, true);
+  }
+
+  /**
    * Reads the metadata of tables.
    *
    * @see #readTableMetadata(List, Duration, Cancellation)
    */
   public TableMetadataResult readTableMetadata(List<List<String>> tables, Duration timeout) {
-    return readTableMetadata(tables, timeout, null, false);
+    return readTableMetadata(tables, timeoutMilliseconds(timeout), null, false);
   }
 
   /**
@@ -160,11 +228,14 @@ public final class Session implements AutoCloseable {
    */
   public TableMetadataResult readTableMetadata(
       List<List<String>> tables, Duration timeout, Cancellation cancellation) {
-    return readTableMetadata(tables, timeout, cancellation, true);
+    return readTableMetadata(tables, timeoutMilliseconds(timeout), cancellation, true);
   }
 
   private TableMetadataResult readTableMetadata(
-      List<List<String>> tables, Duration timeout, Cancellation cancellation, boolean cancellable) {
+      List<List<String>> tables,
+      long timeoutMilliseconds,
+      Cancellation cancellation,
+      boolean cancellable) {
     String[][] names =
         Objects.requireNonNull(tables, "tables").stream()
             .map(
@@ -178,7 +249,7 @@ public final class Session implements AutoCloseable {
                 })
             .toArray(String[][]::new);
     return request(
-        timeout,
+        timeoutMilliseconds,
         cancellation,
         cancellable,
         (session, milliseconds, cancel) ->
@@ -226,6 +297,17 @@ public final class Session implements AutoCloseable {
   }
 
   /**
+   * Starts a read of a remote execution with no limit on its time, into a caller-allocated {@code
+   * ArrowArrayStream}, and returns its operation. A read without a timeout runs until its stream
+   * ends or is released, or until {@link Operation#cancel()} stops it.
+   *
+   * @see #startRead(RemoteExecution, Duration, long)
+   */
+  public Operation startRead(RemoteExecution remoteExecution, long arrowArrayStreamAddress) {
+    return read(remoteExecution, 0, arrowArrayStreamAddress);
+  }
+
+  /**
    * Starts a read of a remote execution into a caller-allocated {@code ArrowArrayStream}, and
    * returns its operation. The read is validated now and sent to the Data Source at the stream's
    * first pull ("Requests and results" in the connector contract). Every batch has the remote
@@ -254,6 +336,8 @@ public final class Session implements AutoCloseable {
    * Java, up to at least 20.0.0, imports both into its 128-bit {@code DecimalVector}, whose
    * accessors then return wrong values without an error. Read such a column from the vector's data
    * buffer at its own width, 4 or 8 bytes per unscaled value, as the binding's README describes.
+   * How decimals are carried in Arrow is to be decided in
+   * scalar-labs/scalardb-analytics-connectors#96.
    *
    * @param timeout the limit on the read, rounded up to whole milliseconds; it counts from the
    *     first pull until the stream ends, so a read may be started long before it is pulled; a read
@@ -269,7 +353,13 @@ public final class Session implements AutoCloseable {
   public Operation startRead(
       RemoteExecution remoteExecution, Duration timeout, long arrowArrayStreamAddress) {
     Objects.requireNonNull(remoteExecution, "remoteExecution");
-    long milliseconds = timeoutMilliseconds(timeout);
+    return read(remoteExecution, timeoutMilliseconds(timeout), arrowArrayStreamAddress);
+  }
+
+  /** Starts a read; a timeout of 0 sets no limit. */
+  private Operation read(
+      RemoteExecution remoteExecution, long timeoutMilliseconds, long arrowArrayStreamAddress) {
+    Objects.requireNonNull(remoteExecution, "remoteExecution");
     if (arrowArrayStreamAddress == 0) {
       throw new IllegalArgumentException("the ArrowArrayStream address is 0");
     }
@@ -279,7 +369,7 @@ public final class Session implements AutoCloseable {
                 remote ->
                     NativeHandle.adopt(
                         NativeMethods.readStart(
-                            session, remote, milliseconds, arrowArrayStreamAddress),
+                            session, remote, timeoutMilliseconds, arrowArrayStreamAddress),
                         Operation::new,
                         operation -> {
                           // The operation did not reach the caller, so neither may its stream,
@@ -290,9 +380,8 @@ public final class Session implements AutoCloseable {
   }
 
   /**
-   * Returns a positive request timeout in milliseconds, rounded up. The contract has the caller
-   * specify a timeout per request ("Cancellation and timeouts"), so the C API's 0, no limit, is not
-   * offered.
+   * Returns a positive request timeout in milliseconds, rounded up. The C API's 0, no limit, is
+   * offered by the overloads without a timeout.
    */
   private static long timeoutMilliseconds(Duration timeout) {
     Objects.requireNonNull(timeout, "timeout");
@@ -310,11 +399,11 @@ public final class Session implements AutoCloseable {
 
   /**
    * Runs a metadata request on the open session, with the open cancellation if one is given; both
-   * stay open until the request returns. A request that takes a cancellation requires one.
+   * stay open until the request returns. A request that takes a cancellation requires one. A
+   * timeout of 0 sets no limit.
    */
   private <T> T request(
-      Duration timeout, Cancellation cancellation, boolean cancellable, Request<T> request) {
-    long milliseconds = timeoutMilliseconds(timeout);
+      long milliseconds, Cancellation cancellation, boolean cancellable, Request<T> request) {
     if (cancellable) {
       Objects.requireNonNull(cancellation, "cancellation");
     }

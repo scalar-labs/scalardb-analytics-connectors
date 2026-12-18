@@ -10,8 +10,9 @@
 //!   belongs to the caller; its consumer releases it once through its
 //!   `release` callback. This library never touches it again.
 //! - When `readStart` throws, it leaves nothing to release: a structure given
-//!   released stays released. `read_start` writes it only on success, but
-//!   whatever a failing call wrote is released here, and so is the stream of a
+//!   released stays released. A function that fails writes none of its
+//!   outputs (the header's conventions), but whatever a failing call of a
+//!   misbehaving library wrote is released here, and so is the stream of a
 //!   read whose operation cannot reach Java, whose operation is then closed. A
 //!   structure given with a live stream is refused and left as it is.
 //!
@@ -49,7 +50,7 @@ use crate::{
 /// returns the operation handle.
 ///
 /// Java passes open handles, held open for the call, a nonzero address, and a
-/// timeout of at least 1 ms.
+/// timeout that is not negative; 0 sets no limit.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_scalar_db_analytics_connector_NativeMethods_readStart<'local>(
     mut env: EnvUnowned<'local>,

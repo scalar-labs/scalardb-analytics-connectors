@@ -18,7 +18,9 @@ import java.util.Optional;
  * operation, session, or Data Source is closed stays safe to pull and release: its next pull fails
  * with {@link ErrorKind#INVALID_STATE}. But once the session is closed, the library refuses to
  * cancel the operation ("Units and concurrency": calls on a child of a closed parent return {@code
- * invalid state}), so a pull blocked in another thread then ends only at the read's timeout.
+ * invalid state}), so a pull blocked in another thread then ends only at the read's timeout, or,
+ * for a read without one, when the Data Source returns. Making a close stop the read is tracked in
+ * scalar-labs/scalardb-analytics-connectors#92.
  */
 public final class Operation implements AutoCloseable {
   private final NativeHandle handle;

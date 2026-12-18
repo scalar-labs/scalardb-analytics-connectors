@@ -10,6 +10,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -60,6 +62,22 @@ class MetadataCancellationTest {
                   session.readTableMetadata(
                       List.of(List.of("test", "block")), Duration.ofNanos(1)));
       assertEquals(ErrorKind.TIMEOUT, error.kind());
+    }
+  }
+
+  @Test
+  void aRequestWithoutATimeoutRunsUntilItIsCancelled() throws Exception {
+    try (Session session = dataSource.openSession();
+        Cancellation cancellation = LIBRARY.createCancellation()) {
+      Background<List<NamespaceEntry>> request =
+          new Background<>(() -> session.listNamespaces(BLOCK, cancellation));
+      request.awaitNative("namespaceList");
+      // Longer than the timeout that stops the same request in
+      // aRequestThatExceedsItsTimeoutIsStopped.
+      LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(500));
+      request.awaitNative("namespaceList");
+      cancellation.cancel();
+      assertEquals(ErrorKind.CANCELLATION, request.failure().kind());
     }
   }
 
