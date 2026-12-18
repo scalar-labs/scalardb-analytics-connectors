@@ -221,11 +221,15 @@ separately and stays out of `getMessage()` and `toString()`.
 
 ## Building and testing
 
+Run from the repository root, whose `settings.gradle.kts` includes the
+binding as the project `:scalardb-analytics-connector`:
+
 ```sh
-nix develop --command gradle -p bindings/java build
+nix develop --command gradle :scalardb-analytics-connector:build
 ```
 
-The build compiles and tests with the Java 11 toolchain that the development
+The build has no Gradle wrapper: Gradle comes from the development shell,
+whose flake sets the version of every tool. The build compiles and tests with the Java 11 toolchain that the development
 shell registers with Gradle. The tests build `libconnector_api` and
 `libconnector_api_jni` into the repository's `target/java-binding`, put both
 on the test classpath where the jar carries them, and open the connector

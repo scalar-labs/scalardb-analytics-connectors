@@ -35,7 +35,7 @@ crates/connectors/         Connector implementations
 crates/connector-api/      C API implementation and connector assembly
 crates/connector-api-jni/  JNI layer of the Java binding, a caller of the C API
 adapters/duckdb/           DuckDB Query Engine adapter (C++, CMake), outside the Cargo workspace
-bindings/java/             Java binding of the C API (Java, Gradle), outside the Cargo workspace
+bindings/java/             Java binding of the C API (Java, a project of the root Gradle build), outside the Cargo workspace
 packaging/                 Distribution package build and check
 ```
 
@@ -114,11 +114,13 @@ nix develop --command cmake --build target/duckdb-adapter
 nix develop --command ctest --test-dir target/duckdb-adapter --output-on-failure
 ```
 
-The Java binding's build builds the C API library and the JNI library and runs
-the Java tests against them:
+The Gradle build runs from the repository root (`settings.gradle.kts`) with the
+development shell's Gradle; there is no wrapper. The Java binding's build
+builds the C API library and the JNI library and runs the Java tests against
+them:
 
 ```sh
-nix develop --command gradle -p bindings/java build
+nix develop --command gradle build
 ```
 
 ## Documentation site

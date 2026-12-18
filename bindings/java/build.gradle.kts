@@ -37,7 +37,8 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
 }
 
-val repositoryRoot = rootDir.resolve("../..").canonicalFile
+// The root build (settings.gradle.kts) is the repository root.
+val repositoryRoot: File = rootDir
 
 // The tests load the libraries built from this checkout, into its own target
 // directory so that a shared CARGO_TARGET_DIR never supplies a stale build.
