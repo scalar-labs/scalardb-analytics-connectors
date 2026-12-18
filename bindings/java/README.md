@@ -175,7 +175,9 @@ if (result.kind() == PushdownResult.Kind.PLANNED) {
   its reason. The library's result is converted and freed before the call
   returns; only the `RemoteExecution` remains, and the caller closes it when
   the proposal is rejected or the state that holds it is dropped. Planning
-  has a timeout of the library's own and cannot be cancelled
+  takes no timeout and cannot be cancelled. The connector contract describes
+  a planning timeout that the library fixes, but the library does not enforce
+  one yet, so for now planning has no time limit
   ([Functions](../../docs/connector-contract.md#functions)).
 - A `RemoteExecution` is read on any session of a Data Source of the same
   Connector. To read it in another process, such as a Query Engine's worker,
