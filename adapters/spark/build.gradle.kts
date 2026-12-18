@@ -35,14 +35,15 @@ val binding = ":scalardb-analytics-connector"
 val repositoryRoot: File = rootDir
 
 // What the binding's build makes for its own tests (bindings/java/build.gradle.kts):
-// libconnector_api with the test Connector and libconnector_api_jni, built
-// into target/java-binding and copied into a directory laid out as a jar
-// carries them. The adapter's tests put that directory on their classpath
-// too, so that the binding extracts both libraries from it.
+// the test library libconnector_api, built by `cargo build-test-library`
+// (.cargo/config.toml) into target/test-library, and libconnector_api_jni,
+// copied into a directory laid out as a jar carries them. The adapter's tests
+// put that directory on their classpath too, so that the binding extracts
+// both libraries from it.
 val bundleNativeLibraries = "$binding:bundleNativeLibraries"
 val bundledLibraries = project(binding).layout.buildDirectory.dir("bundled-libraries")
 val connectorLibrary =
-    repositoryRoot.resolve("target/java-binding/debug/" + System.mapLibraryName("connector_api"))
+    repositoryRoot.resolve("target/test-library/debug/" + System.mapLibraryName("connector_api"))
 
 // The JVM options with which Spark's launcher starts a driver or an executor on
 // Java 17 (org.apache.spark.launcher.JavaModuleOptions; 4.1's, a superset of

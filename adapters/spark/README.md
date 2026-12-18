@@ -101,8 +101,9 @@ The tests run Spark in local mode inside the test JVM, with the JVM options
 that Spark's launcher passes on Java 17. They need no Docker.
 
 - **Native libraries:** the tests use the libraries the binding's build makes
-  for its own tests: `libconnector_api` with the SDK's test Connector, and
-  `libconnector_api_jni`, built into the repository's `target/java-binding`.
+  for its own tests: the test library `libconnector_api`, with the SDK's test
+  Connector and the PostgreSQL Connector, built by `cargo build-test-library`,
+  and `libconnector_api_jni`, both in the repository's `target/test-library`.
 - **Coverage:**
   - reading the configuration (keys, environment fallback, empty values,
     relative paths, invalid paths not echoed);
