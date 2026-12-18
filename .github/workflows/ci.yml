@@ -72,7 +72,6 @@ jobs:
         run: nix develop --command cargo test --workspace --all-features
       - name: Build DuckDB adapter
         run: |
-          nix develop --command cargo build -p connector-api --features test-connector,postgresql
           nix develop --command cmake -S adapters/duckdb -B target/duckdb-adapter -G Ninja
           nix develop --command cmake --build target/duckdb-adapter
       - name: Test DuckDB adapter

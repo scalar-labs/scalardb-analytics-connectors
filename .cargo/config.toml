@@ -1,0 +1,11 @@
+[alias]
+# The connector API library that the DuckDB adapter's tests (CMake) and the
+# Java binding's tests (Gradle) run against, built once for both, from the
+# repository root: the SDK's test Connector and the PostgreSQL Connector, in a
+# target directory of its own. A cdylib's file name does not depend on its
+# features, so in a shared target directory a build with other features would
+# overwrite this one while cargo still counted it as fresh.
+build-test-library = [
+  "build", "-p", "connector-api", "--features", "test-connector,postgresql",
+  "--target-dir", "target/test-library",
+]
