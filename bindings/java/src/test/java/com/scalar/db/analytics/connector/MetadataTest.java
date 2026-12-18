@@ -231,6 +231,8 @@ class MetadataTest {
         "FOREIGN_KEY orders_customer_fkey [id] REFERENCES [test, public, customers][customer_id]"
             + " NOT ENFORCED",
         constraints.get(2).toString());
+    // A CHECK expression is schema, which toString shows.
+    assertEquals("CHECK orders_amount_check ((amount >= 0))", constraints.get(3).toString());
     assertEquals(
         "Column{5 area: geometry -> unsupported (NOT_MAPPED), sourceId=Value[5]}",
         orders.tableMetadata().columns().get(4).toString());

@@ -127,7 +127,9 @@ try (Cancellation cancellation = library.createCancellation()) {
   not offered; and the source metadata JSON. Each case with its own data is a
   final subclass of an abstract class with a `Kind`.
 - Reasons for missing or unreadable items, and the source metadata document,
-  may carry Data Source text, so no `toString` prints them.
+  may carry Data Source text, so no `toString` prints them. Constraints'
+  conditions and CHECK expressions are schema, like table and column names,
+  and `toString` prints them.
 - An output value outside the C header's constants, which the contract calls
   a newer contract, throws `ConnectorException` of kind `INTERNAL`.
 
