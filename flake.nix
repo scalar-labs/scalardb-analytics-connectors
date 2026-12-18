@@ -31,7 +31,6 @@
         "x86_64-linux"
         "aarch64-linux"
         "aarch64-darwin"
-        "x86_64-darwin"
       ];
 
       perSystem =
@@ -66,7 +65,6 @@
           # The platform name packaging/dependencies.json keys its files by.
           platform = {
             "aarch64-darwin" = "osx_arm64";
-            "x86_64-darwin" = "osx_amd64";
             "aarch64-linux" = "linux_arm64";
             "x86_64-linux" = "linux_amd64";
           }.${system};
@@ -96,9 +94,7 @@
           };
           duckdb = pkgs.callPackage ./nix/duckdb.nix { };
           substraitProto = pkgs.callPackage ./nix/substrait-proto.nix { };
-          # No protobuf artifact is built for x86_64-darwin, where the DuckDB
-          # adapter's build therefore finds no protobuf.
-          protobuf = pkgs.lib.remove null [ (prebuilt "protobuf") ];
+          protobuf = prebuilt "protobuf";
           # The Salesforce CLI, with which the Salesforce connector's org
           # tests prepare their org.
           salesforceCli = pkgs.callPackage ./nix/salesforce-cli.nix { };
@@ -158,8 +154,6 @@
         {
           packages = {
             adbc-driver-postgresql = adbcDrivers.postgresql;
-          }
-          // pkgs.lib.optionalAttrs (adbcDrivers.mysql != null) {
             adbc-driver-mysql = adbcDrivers.mysql;
           };
 
@@ -192,7 +186,10 @@
               }
               {
                 name = "CMAKE_PREFIX_PATH";
-                value = pkgs.lib.makeSearchPath "" (protobuf ++ [ pkgs.catch2_3 ]);
+                value = pkgs.lib.makeSearchPath "" [
+                  protobuf
+                  pkgs.catch2_3
+                ];
               }
             ];
             packages = [

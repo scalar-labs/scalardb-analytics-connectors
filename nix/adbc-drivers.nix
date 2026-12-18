@@ -1,8 +1,7 @@
 # The directory of the ADBC drivers that connector tests load, as
 # `ADBC_DRIVER_DIRECTORY`. Each driver is installed with an ADBC driver
 # manifest, through which connectors load the driver and learn its version.
-# The drivers themselves are in `passthru`; `mysql` is null where no build is
-# published.
+# The drivers themselves are in `passthru`.
 {
   lib,
   stdenv,
@@ -52,37 +51,33 @@ let
     '';
   };
   # The ADBC Driver Foundry MySQL driver that the MySQL connector's tests
-  # load. Its archive ships one self-contained shared library; no build is
-  # published for x86_64-darwin.
-  mysql =
-    if mysqlPin.archives ? ${platform} then
-      let
-        archive = mysqlPin.archives.${platform};
-      in
-      stdenv.mkDerivation {
-        pname = "adbc-driver-mysql";
-        version = mysqlPin.version;
-        src = fetchurl { inherit (archive) url hash; };
-        sourceRoot = ".";
-        dontBuild = true;
-        dontFixup = true;
-        installPhase = ''
-          install -Dm755 ${archive.library} $out/lib/${archive.library}
-          cat > $out/lib/adbc_driver_mysql.toml <<EOF
-          manifest_version = 1
-          name = "${mysqlPin.name}"
-          version = "${mysqlPin.version}"
+  # load. Its archive ships one self-contained shared library.
+  mysqlArchive = mysqlPin.archives.${platform};
+  mysql = stdenv.mkDerivation {
+    pname = "adbc-driver-mysql";
+    version = mysqlPin.version;
+    src = fetchurl { inherit (mysqlArchive) url hash; };
+    sourceRoot = ".";
+    dontBuild = true;
+    dontFixup = true;
+    installPhase = ''
+      install -Dm755 ${mysqlArchive.library} $out/lib/${mysqlArchive.library}
+      cat > $out/lib/adbc_driver_mysql.toml <<EOF
+      manifest_version = 1
+      name = "${mysqlPin.name}"
+      version = "${mysqlPin.version}"
 
-          [Driver]
-          shared = "$out/lib/${archive.library}"
-          EOF
-        '';
-      }
-    else
-      null;
+      [Driver]
+      shared = "$out/lib/${mysqlArchive.library}"
+      EOF
+    '';
+  };
 in
 symlinkJoin {
   name = "adbc-drivers";
-  paths = [ postgresql ] ++ lib.optionals (mysql != null) [ mysql ];
+  paths = [
+    postgresql
+    mysql
+  ];
   passthru = { inherit postgresql mysql; };
 }
