@@ -1,0 +1,23 @@
+[project]
+name = "connector-bench"
+version = "0.0.0"
+description = "Benchmarks of the connectors through the DuckDB adapter against DuckDB's own extensions"
+requires-python = ">=3.12"
+# The DuckDB adapter is built against DuckDB v1.5.6 and loads only into it.
+dependencies = ["duckdb==1.5.6"]
+
+[project.scripts]
+connector-bench = "connector_bench.cli:main"
+
+[dependency-groups]
+dev = ["ruff"]
+
+[build-system]
+requires = ["uv_build>=0.8,<0.10"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
