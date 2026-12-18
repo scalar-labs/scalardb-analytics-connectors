@@ -101,7 +101,8 @@ public abstract class PushdownResult {
    * An unsupported result: the Connector cannot plan the offered plan.
    *
    * <p>Nothing says that the reason is free of Data Source text or the request's literals, so
-   * {@link #toString()} leaves it out.
+   * {@link #toString()} leaves it out. Once the contract gives it the rules of an error message
+   * (scalar-labs/scalardb-analytics-connectors#93), {@code toString} can include it.
    */
   public static final class Unsupported extends PushdownResult {
     private final String reason;

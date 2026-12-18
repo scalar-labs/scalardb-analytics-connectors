@@ -115,7 +115,9 @@ try (Cancellation cancellation = library.createCancellation()) {
   never reset, and may serve requests on several sessions
   ([Cancellation and timeouts](../../docs/connector-contract.md#cancellation-and-timeouts)).
 - A request holds its session and cancellation open until it returns, so
-  `close()` of either from another thread waits for it: cancel first.
+  `close()` of either from another thread waits for it: cancel first. Making
+  a close stop the running request is tracked in
+  [#92](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/92).
   `Cancellation.cancel()` never waits for a close, and does nothing once the
   cancellation is closed.
 - The results model what the C API reports: list entries that are items or
@@ -131,7 +133,11 @@ try (Cancellation cancellation = library.createCancellation()) {
   conditions and CHECK expressions are schema, like table and column names,
   and `toString` prints them.
 - An output value outside the C header's constants, which the contract calls
-  a newer contract, throws `ConnectorException` of kind `INTERNAL`.
+  a newer contract, throws `ConnectorException` of kind `INTERNAL`, and so
+  does an Analytics type nested deeper than 64 levels, which the conversion
+  refuses rather than overflow the thread's stack. Neither the contract nor
+  the type model bounds nesting yet; defining the bound there is tracked in
+  [#95](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/95).
 
 ## Pushdown planning and reads
 
@@ -170,7 +176,10 @@ if (result.kind() == PushdownResult.Kind.PLANNED) {
   Connector. To read it in another process, such as a Query Engine's worker,
   `encode()` it and `restoreRemoteExecution(bytes)` there on a session of a
   Data Source that process opened. The bytes contain no credentials and are
-  valid only for the same library version.
+  valid only for the same library version. Use a `RemoteExecution` from one
+  thread at a time: neither the contract nor the C header lets several
+  threads use one at once yet
+  ([#94](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/94)).
 - `startRead` takes the address of a caller-allocated Arrow C stream
   interface `ArrowArrayStream` in the released state, so the binding depends
   on no Arrow Java version. When it returns, the structure holds the read's
@@ -195,7 +204,10 @@ if (result.kind() == PushdownResult.Kind.PLANNED) {
   `BigDecimal.valueOf(unscaled, scale)`, and `isNull(i)` still tells nulls.
   Tell the widths apart by the field's `ArrowType.Decimal.getBitWidth()`:
   the vector is a `DecimalVector` for 32, 64, and 128 bits. Decimal128 and
-  Decimal256 read correctly.
+  Decimal256 read correctly. How decimals are carried in Arrow, including
+  whether the library always sends Decimal128, is to be decided across the
+  library, connectors, and adapters in
+  [#96](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/96).
 - The query is sent at the first pull, and the timeout counts from there
   until the stream ends. A scan whose time cannot be bounded can start
   without one, `startRead(remoteExecution, address)`, as `openDataSource`
@@ -221,7 +233,9 @@ if (result.kind() == PushdownResult.Kind.PLANNED) {
   stop the read is tracked in
   [#92](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/92).
 - The plans hold the request's literals and an unsupported reason may hold
-  Data Source text, so `toString` prints neither.
+  Data Source text, so `toString` prints neither. Giving the reason the rules
+  of an error message, so that it can be printed, is tracked in
+  [#93](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/93).
 
 Errors from the library are `ConnectorException`s with the contract's error
 kind. Their message is safe to log; the Data Source's message is available

@@ -58,6 +58,9 @@ const FRAME: usize = 16;
 /// The deepest Analytics type converted. The conversion recurses on the
 /// calling Java thread's stack, which a JNI library cannot grow, so a deeper
 /// type is refused rather than risking an overflow that would end the JVM.
+/// The type model will define the bound that every layer relies on
+/// (scalar-labs/scalardb-analytics-connectors#95); until then this one is the
+/// binding's own.
 const MAX_TYPE_DEPTH: usize = 64;
 
 /// `NativeMethods.namespaceList(long session, String[] namespaces, long timeoutMilliseconds, long cancellation)`:
