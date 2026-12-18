@@ -1,6 +1,7 @@
 // The Spark adapter: one jar per Spark release line, each compiled and tested
 // against that line, from the same sources. It calls the connector library
-// through the Java binding (bindings/java), which settings.gradle.kts includes.
+// through the Java binding (bindings/java), a project of the same root build
+// (settings.gradle.kts at the repository root).
 
 plugins {
     // No main or test source set: each Spark line has its own (below).
@@ -28,19 +29,21 @@ val sparkLines = linkedMapOf(
 // Spark 4 is published for Scala 2.13 only.
 val scalaBinaryVersion = "2.13"
 
-val binding = "com.scalar-labs:scalardb-analytics-connector"
-val bindingBuild = gradle.includedBuild("java-binding")
-val repositoryRoot = rootDir.resolve("../..").canonicalFile
+// The binding's project path (settings.gradle.kts).
+val binding = ":scalardb-analytics-connector"
+// The root build (settings.gradle.kts) is the repository root.
+val repositoryRoot: File = rootDir
 
 // What the binding's build makes for its own tests (bindings/java/build.gradle.kts):
-// libconnector_api with the test Connector and libconnector_api_jni, built
-// into target/java-binding and copied into a directory laid out as a jar
-// carries them. The adapter's tests put that directory on their classpath
-// too, so that the binding extracts both libraries from it.
-val bundleNativeLibraries = bindingBuild.task(":bundleNativeLibraries")
-val bundledLibraries = repositoryRoot.resolve("bindings/java/build/bundled-libraries")
+// the test library libconnector_api, built by `cargo build-test-library`
+// (.cargo/config.toml) into target/test-library, and libconnector_api_jni,
+// copied into a directory laid out as a jar carries them. The adapter's tests
+// put that directory on their classpath too, so that the binding extracts
+// both libraries from it.
+val bundleNativeLibraries = "$binding:bundleNativeLibraries"
+val bundledLibraries = project(binding).layout.buildDirectory.dir("bundled-libraries")
 val connectorLibrary =
-    repositoryRoot.resolve("target/java-binding/debug/" + System.mapLibraryName("connector_api"))
+    repositoryRoot.resolve("target/test-library/debug/" + System.mapLibraryName("connector_api"))
 
 // The JVM options with which Spark's launcher starts a driver or an executor on
 // Java 17 (org.apache.spark.launcher.JavaModuleOptions; 4.1's, a superset of
@@ -94,10 +97,10 @@ for ((line, sparkVersion) in sparkLines) {
     dependencies {
         // Spark, with Scala and SLF4J, is on the cluster's classpath.
         add(main.compileOnlyConfigurationName, spark)
-        add(main.implementationConfigurationName, binding)
+        add(main.implementationConfigurationName, project(binding))
 
         add(test.implementationConfigurationName, spark)
-        add(test.implementationConfigurationName, binding)
+        add(test.implementationConfigurationName, project(binding))
         add(test.implementationConfigurationName, platform("org.junit:junit-bom:5.11.4"))
         add(test.implementationConfigurationName, "org.junit.jupiter:junit-jupiter")
         add(test.runtimeOnlyConfigurationName, "org.junit.platform:junit-platform-launcher")

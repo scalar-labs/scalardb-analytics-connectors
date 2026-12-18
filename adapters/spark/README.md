@@ -282,13 +282,16 @@ classpath that also holds the libraries, as in the tests.
 ## Building and testing
 
 ```sh
-nix develop --command gradle -p adapters/spark build
+nix develop --command gradle :scalardb-analytics-connectors-spark:build
 ```
 
-- The build includes the binding's Gradle build (`bindings/java`) and depends on
-  it by its coordinates. It compiles the same sources once per Spark line,
-  against `spark-sql_2.13` of that line, which is `compileOnly` because a
-  cluster provides Spark, Scala, and SLF4J.
+- Run from the repository root: the adapter is the project
+  `:scalardb-analytics-connectors-spark` of the root Gradle build
+  (`settings.gradle.kts`), which has no wrapper, and depends on the binding's
+  project, `:scalardb-analytics-connector` (`bindings/java`).
+- The build compiles the same sources once per Spark line, against
+  `spark-sql_2.13` of that line, which is `compileOnly` because a cluster
+  provides Spark, Scala, and SLF4J.
 - Each line gets a jar, `build/libs/scalardb-analytics-connectors-spark-<line>_2.13.jar`,
   and a test task, `testSpark40` or `testSpark41`.
 - The development shell registers the Java 17 toolchain with Gradle.
@@ -297,8 +300,9 @@ The tests run Spark in local mode inside the test JVM, with the JVM options
 that Spark's launcher passes on Java 17. They need no Docker.
 
 - **Native libraries:** the tests use the libraries the binding's build makes
-  for its own tests: `libconnector_api` with the SDK's test Connector, and
-  `libconnector_api_jni`, built into the repository's `target/java-binding`.
+  for its own tests: the test library `libconnector_api`, with the SDK's test
+  Connector and the PostgreSQL Connector, built by `cargo build-test-library`,
+  and `libconnector_api_jni`, both in the repository's `target/test-library`.
 - **Library initialization:**
   - reading the configuration (keys, environment fallback, empty values,
     relative paths, invalid paths not echoed);

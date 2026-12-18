@@ -37,40 +37,38 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
 }
 
-val repositoryRoot = rootDir.resolve("../..").canonicalFile
+// The root build (settings.gradle.kts) is the repository root.
+val repositoryRoot: File = rootDir
 
-// The tests load the libraries built from this checkout, into its own target
-// directory so that a shared CARGO_TARGET_DIR never supplies a stale build.
-// It is a directory of the tests' own: a cdylib's file name does not depend on
-// its features, so a build of libconnector_api with other features, such as
-// the DuckDB adapter's, would overwrite this one in a shared directory while
-// cargo still counted this build as fresh.
-val cargoTargetDirectory = repositoryRoot.resolve("target/java-binding")
-val connectorLibrary = cargoTargetDirectory.resolve("debug/" + System.mapLibraryName("connector_api"))
-val jniLibrary = cargoTargetDirectory.resolve("debug/" + System.mapLibraryName("connector_api_jni"))
+// The tests load the libraries built from this checkout, from the test
+// library's target directory, which `cargo build-test-library`
+// (.cargo/config.toml) sets, so that a shared CARGO_TARGET_DIR never supplies
+// a stale build.
+val testLibraryDirectory = repositoryRoot.resolve("target/test-library")
+val connectorLibrary = testLibraryDirectory.resolve("debug/" + System.mapLibraryName("connector_api"))
+val jniLibrary = testLibraryDirectory.resolve("debug/" + System.mapLibraryName("connector_api_jni"))
 val misbehavingLibrary =
-    cargoTargetDirectory.resolve("debug/examples/" + System.mapLibraryName("misbehaving_connector_api"))
+    testLibraryDirectory.resolve("debug/examples/" + System.mapLibraryName("misbehaving_connector_api"))
 
-// libconnector_api is built with the SDK's in-memory test Connector, which the
-// tests open Data Sources of; it needs no Data Source of its own. Each library
-// is built by a cargo invocation of its own: with both packages selected,
-// cargo did not apply `--features connector-api/test-connector`.
+// libconnector_api is the test library that the DuckDB adapter's tests share,
+// with the SDK's in-memory test Connector, which the tests open Data Sources
+// of; it needs no Data Source of its own.
 val buildConnectorLibrary by tasks.registering(Exec::class) {
     description = "Builds libconnector_api with the test Connector for the tests."
     workingDir = repositoryRoot
-    commandLine(
-        "cargo", "build", "-p", "connector-api", "--features", "test-connector",
-        "--target-dir", cargoTargetDirectory.path,
-    )
+    commandLine("cargo", "build-test-library")
 }
 // With libconnector_api_jni comes a connector library that returns malformed
-// metadata results, for the tests of how the JNI library rejects them.
+// metadata results, for the tests of how the JNI library rejects them. They
+// are built into the test library's target directory by a cargo invocation of
+// their own: with both packages selected, cargo did not apply the test
+// library's features.
 val buildJniLibrary by tasks.registering(Exec::class) {
     description = "Builds libconnector_api_jni and the misbehaving connector library for the tests."
     workingDir = repositoryRoot
     commandLine(
         "cargo", "build", "-p", "connector-api-jni", "--lib", "--example", "misbehaving_connector_api",
-        "--target-dir", cargoTargetDirectory.path,
+        "--target-dir", testLibraryDirectory.path,
     )
 }
 

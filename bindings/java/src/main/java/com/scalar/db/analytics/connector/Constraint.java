@@ -8,6 +8,9 @@ import java.util.Optional;
  * One constraint of a table: a primary key, a unique constraint or unique index, a foreign key, or
  * a CHECK constraint ("Constraints" in the connector contract). Each has a name and whether the
  * source enforces it; conditions and expressions are in the source's notation, uninterpreted.
+ *
+ * <p>{@link #toString()} shows the whole constraint, conditions and expressions included: they are
+ * schema, defined by DDL like table and column names, not values derived from user data.
  */
 public abstract class Constraint {
   /** Which case this is; {@link #PRIMARY_KEY} is {@link PrimaryKey}, and so on. */
