@@ -58,6 +58,7 @@ export default defineConfig({
 					{ text: "Oracle", link: "/connectors/oracle" },
 					{ text: "Salesforce", link: "/connectors/salesforce" },
 					{ text: "DynamoDB", link: "/connectors/dynamodb" },
+					{ text: "Databricks", link: "/connectors/databricks" },
 				],
 			},
 			{

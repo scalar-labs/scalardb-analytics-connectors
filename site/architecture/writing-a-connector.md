@@ -85,7 +85,7 @@ The form is chosen from the source's nature, in this order:
 
 | Form | What you supply | Example |
 | --- | --- | --- |
-| ADBC access, existing driver | The driver choice, its tested version range, and fixed options | PostgreSQL, MySQL |
+| ADBC access, existing driver | The driver choice, its tested version range, and fixed options | PostgreSQL, MySQL, Databricks |
 | ADBC access, own driver | A driver under `adbc-drivers/<source>`, built with `adbc_core` and `adbc_ffi`, that only connects, runs queries, returns Arrow, cancels, and reports errors | — |
 | Direct access | Reader crates or a client, pinned in the connector crate, read from inside the connector's components | Salesforce, DynamoDB |
 | Direct access through ODBC | The ODBC driver and the libraries it needs, through `connector-odbc` | SQL Server through ODBC, Oracle |

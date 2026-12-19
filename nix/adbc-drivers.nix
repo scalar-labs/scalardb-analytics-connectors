@@ -9,9 +9,9 @@
   symlinkJoin,
   unzip,
   autoPatchelfHook,
-  # The `adbc_driver_postgresql` and `adbc_driver_mysql` entries of
-  # packaging/dependencies.json.
+  # The `adbc_driver_<name>` entries of packaging/dependencies.json.
   postgresqlPin,
+  databricksPin,
   mysqlPin,
   # The platform name packaging/dependencies.json keys its files by.
   platform,
@@ -50,6 +50,31 @@ let
       EOF
     '';
   };
+  # The ADBC Driver Foundry Databricks driver that the Databricks connector's
+  # tests load, from the release archive the distribution package ships. Its
+  # archive ships one self-contained shared library.
+  databricksArchive = databricksPin.archives.${platform};
+  databricks = stdenv.mkDerivation {
+    pname = "adbc-driver-databricks";
+    version = databricksPin.version;
+    src = fetchurl { inherit (databricksArchive) url hash; };
+    sourceRoot = ".";
+    dontBuild = true;
+    dontFixup = true;
+    # The manifest names the library relative to itself, as in the
+    # distribution package.
+    installPhase = ''
+      install -Dm755 ${databricksArchive.library} $out/lib/${databricksArchive.library}
+      cat > $out/lib/adbc_driver_databricks.toml <<EOF
+      manifest_version = 1
+      name = "${databricksPin.name}"
+      version = "${databricksPin.version}"
+
+      [Driver]
+      shared = "${databricksArchive.library}"
+      EOF
+    '';
+  };
   # The ADBC Driver Foundry MySQL driver that the MySQL connector's tests
   # load. Its archive ships one self-contained shared library.
   mysqlArchive = mysqlPin.archives.${platform};
@@ -77,7 +102,8 @@ symlinkJoin {
   name = "adbc-drivers";
   paths = [
     postgresql
+    databricks
     mysql
   ];
-  passthru = { inherit postgresql mysql; };
+  passthru = { inherit postgresql databricks mysql; };
 }

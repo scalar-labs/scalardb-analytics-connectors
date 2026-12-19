@@ -14,7 +14,7 @@ as one catalog. See [Using with DuckDB](./duckdb.md#attaching-a-data-source).
 ### Namespace
 
 A group of tables at the source, identified by the names that lead to it,
-such as a PostgreSQL schema. Every Salesforce object is in the one namespace
+such as a PostgreSQL schema, or a Databricks catalog and schema. Every Salesforce object is in the one namespace
 `sobjects`, and every DynamoDB table in the one namespace `default`. In DuckDB, each namespace is a schema of the attached catalog. See
 [Schemas and tables](./duckdb.md#schemas-and-tables).
 
@@ -108,8 +108,8 @@ typed by the columns' Analytics types.
 ### ADBC
 
 Arrow Database Connectivity, a driver interface that returns query results as
-Arrow. The PostgreSQL and MySQL connectors reach their sources through an
-ADBC driver, which the package carries in `adbc-drivers/`.
+Arrow. The PostgreSQL, MySQL, and Databricks connectors reach their sources
+through an ADBC driver, which the package carries in `adbc-drivers/`.
 
 ### ODBC
 
