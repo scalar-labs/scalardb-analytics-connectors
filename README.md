@@ -76,6 +76,20 @@ PostgreSQL ODBC driver for `connector-odbc` and its tests, the Microsoft ODBC
 Driver 18 for SQL Server for the SQL Server through ODBC connector's tests,
 the Oracle Instant Client ODBC driver for the Oracle connector's tests, which
 are the two unfree packages the flake allows, and repository utilities.
+
+The shells build and test with what the distribution package ships and is
+built with ([Packaging](packaging/README.md)), taken from the same files, so
+that what passes in development is what the package runs. The ADBC drivers,
+the prebuilt protobuf, unixODBC, MIT Kerberos, and OpenSSL, and on Linux the
+SQL Server ODBC driver are read from the package's pins in
+`packaging/dependencies.json`, so a change to a pin reaches both. Nothing is
+taken from Homebrew. The shells differ from the package only where it cannot
+be followed, and `nix/` explains each difference where it is set up: what the
+package does not provide, such as the test-only PostgreSQL ODBC driver, the
+Oracle Instant Client, which users install themselves, and the SQL Server ODBC
+driver on macOS; and the libraries a host provides to the package, which
+Nix-built processes do not find.
+
 Enter it directly or let direnv load it:
 
 ```sh

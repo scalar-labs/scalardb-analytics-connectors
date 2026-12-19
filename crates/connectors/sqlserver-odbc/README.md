@@ -23,21 +23,23 @@ and the other date and time types none.
 
 | Dependency | Used for | Ships with the connector | Tested versions |
 | --- | --- | --- | --- |
-| Microsoft ODBC Driver 18 for SQL Server (Microsoft license, not free) | Data Source access | Downloaded: the package's `bin/fetch-dependencies fetch msodbcsql18 --accept-license` fetches it from Microsoft into the ODBC driver directory, because its license does not allow us to redistribute it | 18.1.1.1 |
+| Microsoft ODBC Driver 18 for SQL Server (Microsoft license, not free) | Data Source access | Downloaded: the package's `bin/fetch-dependencies fetch msodbcsql18 --accept-license` fetches it from Microsoft into the ODBC driver directory, because its license does not allow us to redistribute it | 18.7.1.1 (Linux), 18.1.1.1 (macOS) |
 | ODBC driver manager: unixODBC (LGPL-2.1) | Loading the ODBC driver | Yes, on Linux: in the package's `lib/`, linked dynamically | 2.3.14 |
-| MIT Kerberos (MIT) | Linked by the ODBC driver, which the connector authenticates without | Yes, on Linux: beside the driver | 1.22.2 |
-| OpenSSL 3 (Apache-2.0) | The ODBC driver's encryption, loaded by the driver at run time, also without encryption | Yes, on Linux: beside the driver | 3.6.5 |
+| MIT Kerberos (MIT) | Linked by the ODBC driver, which the connector authenticates without | Yes, on Linux: beside the driver | 1.22.3 (Linux) |
+| OpenSSL 3 (Apache-2.0) | The ODBC driver's encryption, loaded by the driver at run time, also without encryption | Yes, on Linux: beside the driver | 3.5.9 (Linux), 3.6.5 (macOS) |
 
 The tested versions are those of the development shell, which the
-[conformance suite](#tests) runs with. The Linux packages pin their own:
-driver 18.7.1.1, unixODBC 2.3.14, MIT Kerberos 1.22.3, and OpenSSL 3.5.9
-(`packaging/dependencies.json`), with which the package check reads SQL
-Server 2022 ([Packaging](../../../packaging/README.md)).
+[conformance suite](#tests) runs with. On Linux it uses what the Linux
+packages ship (`packaging/dependencies.json`): the same driver file, and the
+same unixODBC, MIT Kerberos, and OpenSSL artifacts, with which the package
+check also reads SQL Server 2022 ([Packaging](../../../packaging/README.md)).
 
 The connector is built into the Linux packages only. On macOS the driver
 refers to its driver manager by an absolute Homebrew path, so it cannot be
-placed in a package without rewriting it; there the development shell provides
-the driver and its dependencies.
+placed in a package without rewriting it. For development on macOS, the
+development shell renames that reference in Microsoft's driver to the
+unixODBC artifact the workspace links, and the driver uses macOS's Kerberos
+and the development shell's OpenSSL; nothing is taken from Homebrew.
 
 Exceptions: the ODBC driver manager is a native library the connector links
 dynamically, which the guideline of keeping native dependencies in ADBC drivers
@@ -275,6 +277,7 @@ Only combinations that passed this crate's tests are listed.
 | SQL Server | ODBC driver | ODBC driver manager | Platform |
 | --- | --- | --- | --- |
 | 2022 (`mcr.microsoft.com/mssql/server:2022-latest`, `linux/amd64`) | 18.1.1.1 | unixODBC 2.3.14 | macOS arm64 |
+| 2022 (`mcr.microsoft.com/mssql/server:2022-latest`, `linux/amd64`) | 18.7.1.1 | unixODBC 2.3.14 | Linux arm64 |
 
 ## Tests
 
