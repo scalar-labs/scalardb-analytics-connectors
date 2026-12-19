@@ -13,6 +13,14 @@
 - Follow `docs/issue-workflow.md` for Issues, labels, milestones, commit and
   pull request titles, and changelog entries.
 
+## Development environment
+
+- Keep the development shells (`flake.nix`, `nix/`) building with what the
+  distribution package ships and is built with, as `README.md` (Development)
+  states: read a dependency the package declares from
+  `packaging/dependencies.json` rather than pinning it again, and take nothing
+  from Homebrew. Explain each unavoidable difference where `nix/` sets it up.
+
 ## Structure and ownership
 
 - Organize modules and files so the data model and its ownership are evident
