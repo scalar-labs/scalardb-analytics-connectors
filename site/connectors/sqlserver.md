@@ -329,6 +329,7 @@ verification with the packaged OpenSSL has not been tested.
 | How it was tested | SQL Server | ODBC driver | ODBC driver manager | Platform |
 | --- | --- | --- | --- | --- |
 | By the connector's test suite, against a SQL Server container | 2022 (`mcr.microsoft.com/mssql/server:2022-latest`, `linux/amd64`) | 18.1.1.1 | unixODBC 2.3.14 | macOS arm64 |
+| By the connector's test suite, against a SQL Server container | 2022 (`mcr.microsoft.com/mssql/server:2022-latest`, `linux/amd64`) | 18.7.1.1 | unixODBC 2.3.14 | Linux arm64 |
 | By querying through the packaged DuckDB extension, with the driver fetched by `bin/fetch-dependencies` and the versions the package uses ([Requirements](#requirements)), against a SQL Server container | 2022 | 18.7.1.1 | unixODBC 2.3.14 | Linux |
 
 The full developer reference is the connector's

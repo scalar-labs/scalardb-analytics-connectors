@@ -1,8 +1,7 @@
 # The directory of the ADBC drivers that connector tests load, as
 # `ADBC_DRIVER_DIRECTORY`. Each driver is installed with an ADBC driver
 # manifest, through which connectors load the driver and learn its version.
-# The drivers themselves are in `passthru`; `mysql` and `snowflake` are null
-# where no build is published.
+# The drivers themselves are in `passthru`.
 {
   lib,
   stdenv,
@@ -10,15 +9,14 @@
   symlinkJoin,
   unzip,
   autoPatchelfHook,
-  # The `adbc_driver_postgresql` entry of packaging/dependencies.json.
+  # The `adbc_driver_<name>` entries of packaging/dependencies.json.
   postgresqlPin,
-  # The `adbc_driver_snowflake` entry of packaging/dependencies.json.
+  mysqlPin,
   snowflakePin,
   # The platform name packaging/dependencies.json keys its files by.
   platform,
 }:
 let
-  system = stdenv.hostPlatform.system;
   # The Apache Arrow ADBC PostgreSQL driver that the PostgreSQL connector's
   # tests load. The PyPI wheel ships one self-contained shared library with
   # libpq and OpenSSL linked statically; the distribution package ships the
@@ -53,84 +51,59 @@ let
     '';
   };
   # The ADBC Driver Foundry MySQL driver that the MySQL connector's tests
-  # load. Its tarball ships one self-contained shared library; no build is
-  # published for x86_64-darwin.
-  mysqlTarballs = {
-    "aarch64-darwin" = {
-      url = "https://dbc-cdn.columnar.tech/mysql/v0.8.0/mysql_macos_arm64_v0.8.0.tar.gz";
-      hash = "sha256-Lt9uyMQilEbrbV7Zi6ugOe0N3rLllBsx7rKAgWCI9PM=";
-    };
-    "aarch64-linux" = {
-      url = "https://dbc-cdn.columnar.tech/mysql/v0.8.0/mysql_linux_arm64_v0.8.0.tar.gz";
-      hash = "sha256-AQGrc+zFjzxAEW5egx4Jwce8ugU1XYbc9xYDSZTD9Us=";
-    };
-    "x86_64-linux" = {
-      url = "https://dbc-cdn.columnar.tech/mysql/v0.8.0/mysql_linux_amd64_v0.8.0.tar.gz";
-      hash = "sha256-uL72uaQxskbpLB+ed7R94y2/quh9vAjhSmIwiNqkY48=";
-    };
+  # load. Its archive ships one self-contained shared library.
+  mysqlArchive = mysqlPin.archives.${platform};
+  mysql = stdenv.mkDerivation {
+    pname = "adbc-driver-mysql";
+    version = mysqlPin.version;
+    src = fetchurl { inherit (mysqlArchive) url hash; };
+    sourceRoot = ".";
+    dontBuild = true;
+    dontFixup = true;
+    installPhase = ''
+      install -Dm755 ${mysqlArchive.library} $out/lib/${mysqlArchive.library}
+      cat > $out/lib/adbc_driver_mysql.toml <<EOF
+      manifest_version = 1
+      name = "${mysqlPin.name}"
+      version = "${mysqlPin.version}"
+
+      [Driver]
+      shared = "$out/lib/${mysqlArchive.library}"
+      EOF
+    '';
   };
-  mysqlLibrary =
-    if stdenv.isDarwin then "libadbc_driver_mysql.dylib" else "libadbc_driver_mysql.so";
-  mysql =
-    if mysqlTarballs ? ${system} then
-      stdenv.mkDerivation {
-        pname = "adbc-driver-mysql";
-        version = "0.8.0";
-        src = fetchurl mysqlTarballs.${system};
-        sourceRoot = ".";
-        dontBuild = true;
-        dontFixup = true;
-        installPhase = ''
-          install -Dm755 ${mysqlLibrary} $out/lib/${mysqlLibrary}
-          cat > $out/lib/adbc_driver_mysql.toml <<EOF
-          manifest_version = 1
-          name = "ADBC Driver Foundry Driver for MySQL"
-          version = "0.8.0"
-
-          [Driver]
-          shared = "$out/lib/${mysqlLibrary}"
-          EOF
-        '';
-      }
-    else
-      null;
   # The ADBC Driver Foundry Snowflake driver that the Snowflake connector's
-  # tests load, from the release archive the distribution package ships. It
-  # ships one self-contained shared library; no build is published for
-  # x86_64-darwin.
-  snowflakeArchive = snowflakePin.archives.${platform} or null;
-  snowflake =
-    if snowflakeArchive != null then
-      stdenv.mkDerivation {
-        pname = "adbc-driver-snowflake";
-        version = snowflakePin.version;
-        src = fetchurl { inherit (snowflakeArchive) url hash; };
-        sourceRoot = ".";
-        dontBuild = true;
-        dontFixup = true;
-        # The manifest names the library relative to itself, as in the
-        # distribution package.
-        installPhase = ''
-          install -Dm755 ${snowflakeArchive.library} $out/lib/${snowflakeArchive.library}
-          cat > $out/lib/adbc_driver_snowflake.toml <<EOF
-          manifest_version = 1
-          name = "${snowflakePin.name}"
-          version = "${snowflakePin.version}"
+  # tests load, from the release archive the distribution package ships. Its
+  # archive ships one self-contained shared library.
+  snowflakeArchive = snowflakePin.archives.${platform};
+  snowflake = stdenv.mkDerivation {
+    pname = "adbc-driver-snowflake";
+    version = snowflakePin.version;
+    src = fetchurl { inherit (snowflakeArchive) url hash; };
+    sourceRoot = ".";
+    dontBuild = true;
+    dontFixup = true;
+    # The manifest names the library relative to itself, as in the
+    # distribution package.
+    installPhase = ''
+      install -Dm755 ${snowflakeArchive.library} $out/lib/${snowflakeArchive.library}
+      cat > $out/lib/adbc_driver_snowflake.toml <<EOF
+      manifest_version = 1
+      name = "${snowflakePin.name}"
+      version = "${snowflakePin.version}"
 
-          [Driver]
-          shared = "${snowflakeArchive.library}"
-          EOF
-        '';
-      }
-    else
-      null;
+      [Driver]
+      shared = "${snowflakeArchive.library}"
+      EOF
+    '';
+  };
 in
 symlinkJoin {
   name = "adbc-drivers";
   paths = [
     postgresql
-  ]
-  ++ lib.optionals (mysql != null) [ mysql ]
-  ++ lib.optionals (snowflake != null) [ snowflake ];
+    mysql
+    snowflake
+  ];
   passthru = { inherit postgresql mysql snowflake; };
 }
