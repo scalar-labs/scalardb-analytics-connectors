@@ -71,6 +71,7 @@
           adbcDrivers = pkgs.callPackage ./nix/adbc-drivers.nix {
             postgresqlPin = dependencies.adbc_driver_postgresql;
             mysqlPin = dependencies.adbc_driver_mysql;
+            snowflakePin = dependencies.adbc_driver_snowflake;
             inherit platform;
           };
           # A prebuilt dependency, or null where no artifact is built for the
@@ -155,6 +156,7 @@
           packages = {
             adbc-driver-postgresql = adbcDrivers.postgresql;
             adbc-driver-mysql = adbcDrivers.mysql;
+            adbc-driver-snowflake = adbcDrivers.snowflake;
           };
 
           _module.args.pkgs = import nixpkgs {

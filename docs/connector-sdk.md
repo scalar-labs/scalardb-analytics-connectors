@@ -429,7 +429,9 @@ connector-sql    SqlConnector: SqlDialect
                          started on it
                      session_context, namespace_list, table_list, table_metadata:
                          each a function that runs its statements on
-                         CatalogReads and uses each result where it is fetched
+                         CatalogReads and uses each result where it is fetched;
+                         the two lists also receive the Data Source's settings,
+                         which may narrow what is listed
                      derive_table_metadata(table, settings)
                      planning_facts, runs_remotely
                  SqlCatalog<C>, SqlPlanner<C>, and SqlExecutor<C> implement
@@ -943,7 +945,11 @@ Cancellation propagates in this order:
      statement is released; `connector-adbc` does not call the ADBC C function
      directly or substitute connection-wide cancellation. Between driver
      calls, cancellation is recorded locally and the connector does not issue
-     an unnecessary native cancellation callback.
+     an unnecessary native cancellation callback. A driver that stops only an
+     execution in progress answers a cancel that comes before it begins
+     executing with `invalid state`; the cancellation is then recorded, and a
+     thread of its own sends it again until the driver accepts it or its
+     execute call returns, so the cancel does not wait for the driver.
      For a planned read, the SDK's `Connector::read` returns an
      `ExecutionCancel` that forwards to the step in progress: the schema
      check's catalog read, then the query's cancel (with `connector-sql`, the

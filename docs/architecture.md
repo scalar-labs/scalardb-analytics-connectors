@@ -88,6 +88,8 @@ connector-api
     |                               +--> connector-adbc ------------+
     +--> connector-mysql -----------+--> connector-sql              |
     |                               +--> connector-adbc             |
+    +--> connector-snowflake -------+--> connector-sql              |
+    |                               +--> connector-adbc             |
     +--> connector-sqlserver-odbc --+--> connector-sql              |
     |                               +--> connector-odbc ------------+
     +--> connector-oracle ----------+--> connector-sql              |
