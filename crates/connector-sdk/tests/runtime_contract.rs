@@ -495,6 +495,22 @@ fn opening_a_data_source_validates_the_connector_and_its_options() {
 }
 
 #[test]
+fn a_data_source_that_fails_to_open_returns_its_data_source_error() {
+    let error = library()
+        .open_data_source("test", options(&[("label", "fail-open")]), None)
+        .err()
+        .unwrap();
+    assert_eq!(error.kind(), ErrorKind::DataSource);
+    assert!(error.retryable());
+    assert_eq!(error.safe_message(), "the test source failed");
+    assert_eq!(error.data_source_code(), Some("40001"));
+    assert_eq!(
+        error.data_source_message(),
+        Some("could not serialize\0access")
+    );
+}
+
+#[test]
 fn shutting_down_closes_every_unit_but_running_reads_keep_their_deadline() {
     let library = library();
     let (data_source, probe) = open_probed(&library, "shutdown");
