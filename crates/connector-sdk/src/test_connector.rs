@@ -11,8 +11,10 @@
 //! | `batches`, `<n>` | Returns `n` batches of one row each |
 //! | `rows`, `<n>` | Returns one batch of `n` rows |
 //! | `values` | Returns a row of a fixed value of each column's type, then a row of nulls; it is checked against the unlisted table `test`, `values`, which has a column of every Analytics type |
+//! | `decimals` | As `values`, in three rows: a decimal column holds 10.50 (unscaled 1050), its negation, then null, and any other column two fixed values, then null |
 //! | `block` | Blocks the first pull until the read is cancelled |
 //! | `fail` | Fails the first pull with a Data Source error carrying details |
+//! | `fail-after`, `<n>` | Returns `n` batches of one row each, then fails the next pull as `fail` does |
 //! | `break-connection` | Fails the first pull with a broken connection |
 //! | `panic` | Panics in the first pull |
 //! | `check-blocks` | The schema check's catalog read blocks until the read is cancelled |
@@ -20,6 +22,10 @@
 //! | `panic-planning` | Planning panics |
 //! | `unlowerable` | Returns 2 batches; a local filter is replaced by one comparing interval literals |
 //! | anything else | Planning returns unsupported |
+//!
+//! A Data Source opened with the label `fail-open` fails to open with the
+//! Data Source error a `fail` read returns, so that callers can check how
+//! they map an error from opening.
 //!
 //! Every plan reads one non-null 64-bit integer column `value`. A planned read
 //! checks it against the catalog's table `["test", "reads"]`, except that
@@ -186,6 +192,9 @@ impl Access<TestConnector> for TestAccess {
         let Some(OptionValue::Plain(label)) = options.get("label") else {
             unreachable!("the descriptor requires a plain label");
         };
+        if label == "fail-open" {
+            return Err(source_failure());
+        }
         Ok(probe(label))
     }
 
@@ -212,8 +221,13 @@ pub enum Behavior {
     /// One batch of two rows: a fixed value of each column's Analytics type,
     /// then nulls.
     Values,
+    /// As `Values`, in three rows: a decimal column holds the unscaled 1050,
+    /// then -1050, then null; any other column a fixed value twice, then null.
+    Decimals,
     Block,
     Fail,
+    /// One row per batch, as `Batches`, then the error of `Fail`.
+    FailAfter(u32),
     BreakConnection,
     Panic,
 }
@@ -231,8 +245,10 @@ impl PortableQuery for TestQuery {
             Behavior::Batches(count) => format!("batches {count}"),
             Behavior::Rows(count) => format!("rows {count}"),
             Behavior::Values => "values".to_owned(),
+            Behavior::Decimals => "decimals".to_owned(),
             Behavior::Block => "block".to_owned(),
             Behavior::Fail => "fail".to_owned(),
+            Behavior::FailAfter(count) => format!("fail-after {count}"),
             Behavior::BreakConnection => "break-connection".to_owned(),
             Behavior::Panic => "panic".to_owned(),
         };
@@ -247,7 +263,11 @@ impl PortableQuery for TestQuery {
         let behavior = match behavior.split_once(' ') {
             Some(("batches", count)) => Behavior::Batches(count.parse().map_err(|_| invalid())?),
             Some(("rows", count)) => Behavior::Rows(count.parse().map_err(|_| invalid())?),
+            Some(("fail-after", count)) => {
+                Behavior::FailAfter(count.parse().map_err(|_| invalid())?)
+            }
             None if behavior == "values" => Behavior::Values,
+            None if behavior == "decimals" => Behavior::Decimals,
             None if behavior == "block" => Behavior::Block,
             None if behavior == "fail" => Behavior::Fail,
             None if behavior == "break-connection" => Behavior::BreakConnection,
@@ -327,7 +347,13 @@ impl Planner<TestConnector> for TestPlanner {
                     ConnectorError::new(ErrorKind::InvalidRequest, false, "invalid row count")
                 })?))
             }
+            [name, count] if name == "fail-after" => {
+                Some(Behavior::FailAfter(count.parse().map_err(|_| {
+                    ConnectorError::new(ErrorKind::InvalidRequest, false, "invalid batch count")
+                })?))
+            }
             [.., name] if name == "values" => Some(Behavior::Values),
+            [.., name] if name == "decimals" => Some(Behavior::Decimals),
             [.., name] if name == "block" => Some(Behavior::Block),
             [.., name] if name == "fail" => Some(Behavior::Fail),
             [.., name] if name == "break-connection" => Some(Behavior::BreakConnection),
@@ -345,7 +371,7 @@ impl Planner<TestConnector> for TestPlanner {
             _ => None,
         };
         // A values read is checked against the table of every type.
-        let table = if matches!(behavior, Some(Behavior::Values)) {
+        let table = if matches!(behavior, Some(Behavior::Values | Behavior::Decimals)) {
             TableReference::new(names(&VALUES)).expect("fixture names are non-empty")
         } else {
             reads
@@ -538,6 +564,36 @@ fn each<T: Copy>(valid: &[bool], value: T) -> Vec<Option<T>> {
     valid.iter().map(|&valid| valid.then_some(value)).collect()
 }
 
+/// A column of the decimal `field` with each unscaled value in its storage
+/// width, or `None` if `field` is not a decimal.
+fn decimal_sample(field: &Field, values: &[Option<i32>]) -> Option<ArrayRef> {
+    let invalid = "a declared decimal type is valid";
+    let values = values.iter().copied();
+    Some(match *field.data_type() {
+        DataType::Decimal32(precision, scale) => Arc::new(
+            Decimal32Array::from_iter(values)
+                .with_precision_and_scale(precision, scale)
+                .expect(invalid),
+        ),
+        DataType::Decimal64(precision, scale) => Arc::new(
+            Decimal64Array::from_iter(values.map(|value| value.map(i64::from)))
+                .with_precision_and_scale(precision, scale)
+                .expect(invalid),
+        ),
+        DataType::Decimal128(precision, scale) => Arc::new(
+            Decimal128Array::from_iter(values.map(|value| value.map(i128::from)))
+                .with_precision_and_scale(precision, scale)
+                .expect(invalid),
+        ),
+        DataType::Decimal256(precision, scale) => Arc::new(
+            Decimal256Array::from_iter(values.map(|value| value.map(i256::from)))
+                .with_precision_and_scale(precision, scale)
+                .expect(invalid),
+        ),
+        _ => return None,
+    })
+}
+
 /// A column of `field` with a fixed value of its Analytics type in each
 /// `valid` row and null in the others.
 ///
@@ -569,31 +625,8 @@ fn sample(field: &Field, valid: &[bool]) -> ArrayRef {
         (AnalyticsType::Float, _) => Arc::new(Float32Array::from_iter(each(valid, 0.5))),
         (AnalyticsType::Double, _) => Arc::new(Float64Array::from_iter(each(valid, 2.5))),
         // The unscaled 1050 in the decimal's storage width.
-        (AnalyticsType::Decimal(decimal), storage) => {
-            let (precision, scale) = (decimal.precision(), decimal.scale());
-            let invalid = "a declared decimal type is valid";
-            match storage {
-                DataType::Decimal32(..) => Arc::new(
-                    Decimal32Array::from_iter(each(valid, 1050))
-                        .with_precision_and_scale(precision, scale)
-                        .expect(invalid),
-                ),
-                DataType::Decimal64(..) => Arc::new(
-                    Decimal64Array::from_iter(each(valid, 1050))
-                        .with_precision_and_scale(precision, scale)
-                        .expect(invalid),
-                ),
-                DataType::Decimal128(..) => Arc::new(
-                    Decimal128Array::from_iter(each(valid, 1050))
-                        .with_precision_and_scale(precision, scale)
-                        .expect(invalid),
-                ),
-                _ => Arc::new(
-                    Decimal256Array::from_iter(each(valid, i256::from(1050_i32)))
-                        .with_precision_and_scale(precision, scale)
-                        .expect(invalid),
-                ),
-            }
+        (AnalyticsType::Decimal(_), _) => {
+            decimal_sample(field, &each(valid, 1050)).expect("the field is a decimal")
         }
         (AnalyticsType::Text, _) => Arc::new(StringArray::from_iter(each(valid, "text"))),
         (AnalyticsType::Uuid, _) => Arc::new(StringArray::from_iter(each(
@@ -697,7 +730,7 @@ impl Stream for TestStream {
             this.probe.sent.fetch_add(1, Ordering::SeqCst);
         }
         match this.behavior {
-            Behavior::Batches(count) if this.produced < count => {
+            Behavior::Batches(count) | Behavior::FailAfter(count) if this.produced < count => {
                 let batch = this.batch(this.produced, 1);
                 this.produced += 1;
                 Poll::Ready(Some(Ok(batch)))
@@ -720,9 +753,28 @@ impl Stream for TestStream {
                 )
                 .expect("samples follow the schema"))))
             }
-            Behavior::Batches(_) | Behavior::Rows(_) | Behavior::Values => Poll::Ready(None),
+            Behavior::Decimals if this.produced == 0 => {
+                this.produced = 1;
+                let columns = this
+                    .schema
+                    .fields()
+                    .iter()
+                    .map(|field| {
+                        decimal_sample(field, &[Some(1050), Some(-1050), None])
+                            .unwrap_or_else(|| sample(field, &[true, true, false]))
+                    })
+                    .collect();
+                Poll::Ready(Some(Ok(RecordBatch::try_new(
+                    Arc::clone(&this.schema),
+                    columns,
+                )
+                .expect("samples follow the schema"))))
+            }
+            Behavior::Batches(_) | Behavior::Rows(_) | Behavior::Values | Behavior::Decimals => {
+                Poll::Ready(None)
+            }
             Behavior::Block => Poll::Ready(Some(Err(this.stop.wait()))),
-            Behavior::Fail => Poll::Ready(Some(Err(source_failure()))),
+            Behavior::Fail | Behavior::FailAfter(_) => Poll::Ready(Some(Err(source_failure()))),
             Behavior::BreakConnection => Poll::Ready(Some(Err(ConnectorError::new(
                 ErrorKind::Connection,
                 true,
