@@ -198,8 +198,8 @@ and MIT Kerberos, is built from those unmodified sources once, by
 which publishes the artifacts with the sources as GitHub Releases. No build
 here builds such a dependency: `package.sh` fetches the artifact of the
 release `<dependency>-<version>[-r<revision>]` and checks it against the hash
-declared under `artifacts`, and the development shell (`nix/protobuf.nix`) takes the
-same artifact of protobuf. Third-party builds (distribution packages,
+declared under `artifacts`, and the development shell (`nix/prebuilt.nix`)
+takes the same artifacts. Third-party builds (distribution packages,
 conda-forge) are not used.
 
 To change such a dependency's version or build, release it in that
@@ -216,5 +216,5 @@ own hash declared, to try a recipe change before it is released.
 | Entry | Components | Platforms | Used by |
 | --- | --- | --- | --- |
 | `protobuf` | abseil, protobuf (static, with protoc) | osx_arm64, linux_amd64, linux_arm64 | The DuckDB extension, which links them statically, in the package and the development shell |
-| `unixodbc` | unixODBC (libodbc, libodbcinst) | linux_amd64, linux_arm64 | `sqlserver-odbc`: the ODBC driver manager its library links, in `lib/` |
-| `kerberos` | OpenSSL 3, MIT Kerberos (without keyutils) | linux_amd64, linux_arm64 | `sqlserver-odbc`: what Microsoft ODBC Driver 18 needs beyond the system, beside the driver in `odbc-drivers/msodbcsql18/lib/` |
+| `unixodbc` | unixODBC (libodbc, libodbcinst) | osx_arm64, linux_amd64, linux_arm64 | `sqlserver-odbc`: the ODBC driver manager its library links, in `lib/`; the development shell, where the workspace links it on every platform |
+| `kerberos` | OpenSSL 3, MIT Kerberos (without keyutils) | linux_amd64, linux_arm64 | `sqlserver-odbc`: what Microsoft ODBC Driver 18 needs beyond the system, beside the driver in `odbc-drivers/msodbcsql18/lib/`, in the package and the development shell |

@@ -31,7 +31,6 @@
         "x86_64-linux"
         "aarch64-linux"
         "aarch64-darwin"
-        "x86_64-darwin"
       ];
 
       perSystem =
@@ -66,27 +65,36 @@
           # The platform name packaging/dependencies.json keys its files by.
           platform = {
             "aarch64-darwin" = "osx_arm64";
-            "x86_64-darwin" = "osx_amd64";
             "aarch64-linux" = "linux_arm64";
             "x86_64-linux" = "linux_amd64";
           }.${system};
           adbcDrivers = pkgs.callPackage ./nix/adbc-drivers.nix {
             postgresqlPin = dependencies.adbc_driver_postgresql;
+            mysqlPin = dependencies.adbc_driver_mysql;
             inherit platform;
           };
+          # A prebuilt dependency, or null where no artifact is built for the
+          # platform.
+          prebuilt =
+            dependency:
+            if dependencies.${dependency}.artifacts ? ${platform} then
+              pkgs.callPackage ./nix/prebuilt.nix {
+                inherit dependency platform;
+                pin = dependencies.${dependency};
+              }
+            else
+              null;
+          unixodbc = prebuilt "unixodbc";
           odbcDrivers = pkgs.callPackage ./nix/odbc-drivers.nix {
+            inherit unixodbc platform;
+            kerberos = prebuilt "kerberos";
+            msodbcsqlPin = dependencies.msodbcsql18;
+            kerberosPin = dependencies.kerberos;
             oracleOdbcDriver = pkgs.callPackage ./nix/oracle-odbc-driver.nix { };
           };
           duckdb = pkgs.callPackage ./nix/duckdb.nix { };
           substraitProto = pkgs.callPackage ./nix/substrait-proto.nix { };
-          # No artifact is built for x86_64-darwin, where the DuckDB adapter's
-          # build therefore finds no protobuf.
-          protobuf = pkgs.lib.optionals (dependencies.protobuf.artifacts ? ${platform}) [
-            (pkgs.callPackage ./nix/protobuf.nix {
-              pin = dependencies.protobuf;
-              inherit platform;
-            })
-          ];
+          protobuf = prebuilt "protobuf";
           # The Salesforce CLI, with which the Salesforce connector's org
           # tests prepare their org.
           salesforceCli = pkgs.callPackage ./nix/salesforce-cli.nix { };
@@ -103,7 +111,7 @@
           # Libraries the workspace links: the ODBC driver manager, and on
           # macOS libiconv.
           libraryPath = pkgs.lib.makeLibraryPath (
-            [ pkgs.unixodbc ] ++ pkgs.lib.optionals pkgs.stdenv.isDarwin [ pkgs.libiconv ]
+            [ unixodbc ] ++ pkgs.lib.optionals pkgs.stdenv.isDarwin [ pkgs.libiconv ]
           );
           # What the workspace's build and tests need from the environment,
           # which the default and msrv shells both set.
@@ -121,24 +129,34 @@
               value = "${odbcDrivers}";
             }
           ]
-          # Linux libraries carry no install path, so the ODBC driver manager
-          # is found at run time through the search path.
+          # The workspace's binaries find the ODBC driver manager at run time
+          # through the search path, as an application of the package finds it
+          # beside the connector library.
+          #
+          # On Linux, the SQL Server driver also needs the libstdc++ and
+          # libgcc_s that a host provides and Nix-built processes do not find
+          # there. Microsoft builds the driver to link them dynamically, so
+          # they are given through the search path rather than written into
+          # the driver.
           ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
             {
               name = "LD_LIBRARY_PATH";
-              value = pkgs.lib.makeLibraryPath [ pkgs.unixodbc ];
+              value = pkgs.lib.makeLibraryPath [
+                unixodbc
+                pkgs.stdenv.cc.cc.lib
+              ];
             }
           ]
-          # Libraries the ODBC drivers load by file name, which on macOS they
-          # find only through `DYLD_LIBRARY_PATH`: OpenSSL, which the SQL
-          # Server driver loads at run time, and unixODBC's installer library,
-          # which the Oracle driver links through its `@rpath`.
+          # On macOS, the ODBC drivers also find through `DYLD_LIBRARY_PATH`
+          # the OpenSSL that the SQL Server driver loads by its file name, and
+          # unixODBC's installer library, which the SQL Server and Oracle
+          # drivers link through their `@rpath`.
           ++ pkgs.lib.optionals pkgs.stdenv.isDarwin [
             {
               name = "DYLD_LIBRARY_PATH";
               value = pkgs.lib.makeLibraryPath [
+                unixodbc
                 pkgs.openssl
-                pkgs.unixodbc
               ];
             }
           ];
@@ -146,8 +164,6 @@
         {
           packages = {
             adbc-driver-postgresql = adbcDrivers.postgresql;
-          }
-          // pkgs.lib.optionalAttrs (adbcDrivers.mysql != null) {
             adbc-driver-mysql = adbcDrivers.mysql;
           };
 
@@ -180,7 +196,10 @@
               }
               {
                 name = "CMAKE_PREFIX_PATH";
-                value = pkgs.lib.makeSearchPath "" (protobuf ++ [ pkgs.catch2_3 ]);
+                value = pkgs.lib.makeSearchPath "" [
+                  protobuf
+                  pkgs.catch2_3
+                ];
               }
               # The JDK that Gradle runs on. Gradle's wrapper uses its own JDK
               # only when JAVA_HOME is unset, and a JAVA_HOME inherited from
@@ -199,7 +218,6 @@
               pkgs.ninja
               pkgs.pkg-config
               duckdb
-              pkgs.unixodbc
               # The distribution package script (packaging/package.sh).
               pkgs.cargo-about
               pkgs.jq
@@ -246,7 +264,6 @@
             packages = [
               msrvToolchain
               pkgs.protobuf
-              pkgs.unixodbc
             ] ++ pkgs.lib.optionals pkgs.stdenv.isDarwin [ pkgs.libiconv ];
           };
         };

@@ -60,10 +60,6 @@
           "url": "https://files.pythonhosted.org/packages/04/2f/79e0e9b471293320a79805a6dd77199ceaf8d73789dce35af5959b2db778/adbc_driver_postgresql-1.13.0-py3-none-macosx_11_0_arm64.whl",
           "hash": "sha256-eYGufF7Ne6TGSc0AqW6Bzw45R10/pHKQHF/Rm06d5Kg="
         },
-        "osx_amd64": {
-          "url": "https://files.pythonhosted.org/packages/25/3c/9f62b28e0a61e0af885e5e7271a78fc899dac3e9641c42aab01f7fe716bb/adbc_driver_postgresql-1.13.0-py3-none-macosx_10_15_x86_64.whl",
-          "hash": "sha256-Ev1kv27BZwXTDSbDisLMR/6McAasKQLEMjTWHLauikM="
-        },
         "linux_arm64": {
           "url": "https://files.pythonhosted.org/packages/a8/07/3c6c59a60fb423df8e5912f6442c1c2a0a966d5a0b8dc82de0807b8256d2/adbc_driver_postgresql-1.13.0-py3-none-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl",
           "hash": "sha256-8vPFEHb8J7p2i60txMw4iGVaxxlHOqfZM7KBOGBJEBQ="
@@ -143,10 +139,12 @@
     "unixodbc": {
       "kind": "prebuilt",
       "version": "2.3.14",
+      "revision": 1,
       "lib": ["libodbc.so.2", "libodbcinst.so.2"],
       "artifacts": {
-        "linux_amd64": "sha256-831I6CgQElkXhtnC02xRhPRRPXRPWV29DNGXQaE4QK8=",
-        "linux_arm64": "sha256-nmem2SaM92GpFfrU7w5basH6CDudmC5A9zUJnYmY0fI="
+        "osx_arm64": "sha256-Pkt0NJo7jxZN2gNDsvgcJMgSutn9ev77VT9s8tDU2C8=",
+        "linux_amd64": "sha256-xlxzsv9HM+MZkIE3wO1Jm3cIdNrm05n5IXSKRoP9KRc=",
+        "linux_arm64": "sha256-4K5Ox5i7Oan3B+ka9B6ZbGjayYcgt98o6uelTvXsswM="
       }
     }
   }
