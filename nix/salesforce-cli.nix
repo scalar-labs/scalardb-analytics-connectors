@@ -19,10 +19,6 @@ let
         platform = "darwin-arm64";
         sha256 = "6a99fec0b278c3a4e0888ec7d7bb44cbe7f76cf0729f76f662fba6b54ea9c6b9";
       };
-      "x86_64-darwin" = {
-        platform = "darwin-x64";
-        sha256 = "840f56df67d42fc2f3376151bfbb6499b5c5b4a5a22c2fe153c292e6defd39e8";
-      };
       "aarch64-linux" = {
         platform = "linux-arm64";
         sha256 = "3a7b39e7eff16223d43ee4380725f108e692abb099a3d6976f6186e0047712c4";

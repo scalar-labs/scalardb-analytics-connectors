@@ -309,10 +309,9 @@ beside other code with the same Substrait messages, such as the adapter
 embedded through `Register`. The development shell therefore provides
 protobuf and abseil as static libraries too, and the extension of the
 development build carries its own copy as well. Unlike DuckDB, neither project
-releases static libraries, so the development shell (`flake.nix`) and the
-distribution package both take the same prebuilt artifact, which
-scalar-labs/scalardb-analytics-third-party-deps builds from their sources. No
-artifact is built for x86_64-darwin, so the adapter does not build there.
+releases static libraries, so the development shell (`nix/prebuilt.nix`) and
+the distribution package both take the same prebuilt artifact, which
+scalar-labs/scalardb-analytics-third-party-deps builds from their sources.
 
 The integration tests embed DuckDB through the embedding entry. Against the
 items of [Integration tests](../../docs/adapter-implementation.md#integration-tests):
