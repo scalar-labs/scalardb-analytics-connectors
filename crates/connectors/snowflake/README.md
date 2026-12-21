@@ -388,9 +388,6 @@ can be:
 - the error numbers the error table reads, below;
 - the cancellation described below, including that dropping the read's
   stream stops its downloads;
-- that a read whose connection breaks fails as `connection` and leaves the
-  session unusable when the network stays down for longer than the driver's
-  retries, described below;
 - whether an `INFORMATION_SCHEMA` query of a large database fails with
   `Information schema query returned too much data`: the lists filter by
   schema only when the request names schemas.
@@ -437,7 +434,7 @@ the session unusable, only when the network stays down for longer than
 that. An account run whose fixture broke the connections only once found
 the read of its ten-minute waiting query ending normally after ten minutes,
 so the fixture now keeps the network down for two minutes
-([Tests](#tests)); that the read then fails as described is to verify.
+([Tests](#tests)), and with it the read fails as described.
 
 The suite's stop cases interrupt a read 0.5 to 1 second after its first
 pull begins, whether or not its statement has reached Snowflake by then,
@@ -447,11 +444,15 @@ the fixture sees its statement running at the source
 ([#105](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/105)),
 which closes this gap; until then the fixture writes to standard error how
 many of the run's queries were running when it broke the connections and
-when each case first checked that the source was idle. Likewise,
-Snowflake returns the long read's first batch only once its query has
-ended, so releasing that read finds no query running at Snowflake, and the
-suite's check that releasing a stream partway stops the source query passes
-without showing that it would.
+when each case first checked that the source was idle. An account run
+showed none running at that check for the cancelled pull, the expired
+read, and the released stream, and one running when the broken-connection
+case broke the connections, so only that case shows the connector stopping
+a statement running at Snowflake. Likewise, Snowflake returns the long
+read's first batch only once its query has ended, so releasing that read
+finds no query running at Snowflake, and the suite's check that releasing a
+stream partway stops the source query passes without showing that it
+would.
 
 The library's connection timeout limits logging in, through the driver's
 login timeout, but not a server that accepts the connection and never
