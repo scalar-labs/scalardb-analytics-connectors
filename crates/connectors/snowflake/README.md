@@ -149,7 +149,7 @@ session's role about the table:
 | Item | From |
 | --- | --- |
 | `database`, `schema`, `name`, `table_type`, `transient`, `dynamic`, `iceberg`, `hybrid`, `comment` | `INFORMATION_SCHEMA.TABLES`: `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `TABLE_TYPE`, `IS_TRANSIENT`, `IS_DYNAMIC`, `IS_ICEBERG`, `IS_HYBRID`, `COMMENT` |
-| `columns`: `name`, `ordinal_position`, `nullable`, `data_type`, `numeric_precision`, `numeric_scale`, `datetime_precision`, `character_maximum_length`, `collation_name`, `comment` | `INFORMATION_SCHEMA.COLUMNS` |
+| `columns`: `name`, `ordinal_position`, `nullable`, `data_type`, `numeric_precision`, `numeric_scale`, `datetime_precision`, `character_maximum_length`, `character_octet_length`, `collation_name`, `comment` | `INFORMATION_SCHEMA.COLUMNS` |
 | `primary_key`, `unique_keys`: `name`, `columns`, `rely` | `SHOW PRIMARY KEYS IN SCHEMA` and `SHOW UNIQUE KEYS IN SCHEMA` |
 | `foreign_keys`: `name`, `columns`, `referenced`, `rely` | `SHOW IMPORTED KEYS IN SCHEMA` |
 
@@ -254,10 +254,14 @@ in which Snowflake has resolved aliases, so `INT` is `NUMBER` of precision
 38 and scale 0, `VARCHAR`, `STRING`, and `CHAR` are `TEXT`, `DOUBLE` and
 `REAL` are `FLOAT`, and `DATETIME` is `TIMESTAMP_NTZ`; with
 `NUMERIC_PRECISION`, `NUMERIC_SCALE`, `DATETIME_PRECISION`,
-`CHARACTER_MAXIMUM_LENGTH`, and `COLLATION_NAME`. Table metadata states the
-Data Source type as `DATA_TYPE` with those parameters and the collation,
-such as `NUMBER(38,0)`, `TEXT(16777216) COLLATE 'en-ci'`, or
-`TIMESTAMP_NTZ(9)`.
+`CHARACTER_MAXIMUM_LENGTH`, `CHARACTER_OCTET_LENGTH`, and `COLLATION_NAME`.
+Table metadata states the Data Source type as `DATA_TYPE` with those
+parameters and the collation, such as `NUMBER(38,0)`,
+`TEXT(16777216) COLLATE 'en-ci'`, or `TIMESTAMP_NTZ(9)`. The length of
+`TEXT` is `CHARACTER_MAXIMUM_LENGTH`. `BINARY` is measured in bytes, and an
+account reported its `CHARACTER_MAXIMUM_LENGTH` as NULL, so its length is
+`CHARACTER_MAXIMUM_LENGTH` or else `CHARACTER_OCTET_LENGTH`, and `BINARY`
+without a length when neither is reported.
 
 | Data Source type | Analytics type | Snowflake's comparison | Runs remotely |
 | --- | --- | --- | --- |
@@ -360,7 +364,9 @@ suite where it can be:
   ([Coverage](#coverage)), and that it misreads `TIME(p)` at precisions that
   are not a multiple of 3;
 - the `INFORMATION_SCHEMA` spellings: the `DATA_TYPE` values, the default
-  `CHARACTER_MAXIMUM_LENGTH` of `VARCHAR` (16777216) and `BINARY` (8388608),
+  `CHARACTER_MAXIMUM_LENGTH` of `VARCHAR` (16777216), whether
+  `CHARACTER_OCTET_LENGTH` reports the default length of `BINARY`
+  (8388608),
   the `TABLE_TYPE` values and `IS_*` flags, and the nullability of view
   columns;
 - the output columns of `SHOW PRIMARY KEYS`, `SHOW UNIQUE KEYS`, and

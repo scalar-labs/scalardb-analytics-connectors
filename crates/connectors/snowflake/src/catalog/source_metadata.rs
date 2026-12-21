@@ -70,8 +70,10 @@ pub struct SnowflakeColumn {
     /// `DATETIME_PRECISION`, the fractional second digits of `TIME` and the
     /// timestamp types.
     pub datetime_precision: Option<i64>,
-    /// `CHARACTER_MAXIMUM_LENGTH`, for `TEXT` and `BINARY`.
+    /// `CHARACTER_MAXIMUM_LENGTH`, the length in characters of `TEXT`.
     pub character_maximum_length: Option<i64>,
+    /// `CHARACTER_OCTET_LENGTH`, the length in bytes of `TEXT` and `BINARY`.
+    pub character_octet_length: Option<i64>,
     /// `COLLATION_NAME`, the collation specification of a `TEXT` column that
     /// declares one, such as `en-ci`.
     pub collation_name: Option<String>,
@@ -137,8 +139,14 @@ impl SnowflakeColumn {
                 .numeric_precision
                 .zip(self.numeric_scale)
                 .map(|(precision, scale)| format!("({precision},{scale})")),
-            "TEXT" | "BINARY" => self
+            "TEXT" => self
                 .character_maximum_length
+                .map(|length| format!("({length})")),
+            // Snowflake measures `BINARY` in bytes and leaves its
+            // `CHARACTER_MAXIMUM_LENGTH` NULL.
+            "BINARY" => self
+                .character_maximum_length
+                .or(self.character_octet_length)
                 .map(|length| format!("({length})")),
             "TIME" | "TIMESTAMP_NTZ" | "TIMESTAMP_LTZ" | "TIMESTAMP_TZ" => self
                 .datetime_precision
@@ -278,6 +286,7 @@ mod tests {
             numeric_scale: None,
             datetime_precision: None,
             character_maximum_length: None,
+            character_octet_length: None,
             collation_name: None,
             comment: None,
         }
@@ -470,10 +479,27 @@ mod tests {
             (column("F", 1, "FLOAT"), "FLOAT"),
             (
                 SnowflakeColumn {
-                    character_maximum_length: Some(8_388_608),
+                    character_octet_length: Some(8_388_608),
                     ..column("B", 1, "BINARY")
                 },
                 "BINARY(8388608)",
+            ),
+            (
+                SnowflakeColumn {
+                    character_maximum_length: Some(16),
+                    character_octet_length: Some(8_388_608),
+                    ..column("B", 1, "BINARY")
+                },
+                "BINARY(16)",
+            ),
+            (column("B", 1, "BINARY"), "BINARY"),
+            (
+                SnowflakeColumn {
+                    character_maximum_length: Some(10),
+                    character_octet_length: Some(40),
+                    ..column("V", 1, "TEXT")
+                },
+                "TEXT(10)",
             ),
             (
                 SnowflakeColumn {

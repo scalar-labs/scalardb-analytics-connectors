@@ -224,7 +224,7 @@ pub(crate) fn columns_sql(database: &str, requested: &[[&str; 2]]) -> String {
     format!(
         "SELECT TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION, \
                 IS_NULLABLE, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE, DATETIME_PRECISION, \
-                CHARACTER_MAXIMUM_LENGTH, COLLATION_NAME, COMMENT \
+                CHARACTER_MAXIMUM_LENGTH, CHARACTER_OCTET_LENGTH, COLLATION_NAME, COMMENT \
          FROM {}.COLUMNS WHERE {}",
         information_schema(database),
         requested_condition(requested)
@@ -324,13 +324,14 @@ fn read_columns(
             text(batch, 5)?,
             text(batch, 6)?,
         );
-        let (precisions, scales, datetime_precisions, lengths) = (
+        let (precisions, scales, datetime_precisions, lengths, octet_lengths) = (
             integers(batch, 7)?,
             integers(batch, 8)?,
             integers(batch, 9)?,
             integers(batch, 10)?,
+            integers(batch, 11)?,
         );
-        let (collations, comments) = (text(batch, 11)?, text(batch, 12)?);
+        let (collations, comments) = (text(batch, 12)?, text(batch, 13)?);
         for (row, table) in row_tables(batch)?.into_iter().enumerate() {
             let nullable = match required(nullable[row])? {
                 "YES" => true,
@@ -351,6 +352,7 @@ fn read_columns(
                     numeric_scale: scales[row],
                     datetime_precision: datetime_precisions[row],
                     character_maximum_length: lengths[row],
+                    character_octet_length: octet_lengths[row],
                     collation_name: collations[row].map(str::to_owned),
                     comment: comments[row].map(str::to_owned),
                 },
@@ -651,7 +653,8 @@ pub(crate) mod tests {
     }
 
     /// One column row: table, column, position, nullability, type,
-    /// precision, scale, datetime precision, length, and collation.
+    /// precision, scale, datetime precision, length, octet length, and
+    /// collation.
     type ColumnRow<'a> = (
         &'a str,
         &'a str,
@@ -662,11 +665,12 @@ pub(crate) mod tests {
         Option<i64>,
         Option<i64>,
         Option<i64>,
+        Option<i64>,
         Option<&'a str>,
     );
 
     pub(crate) fn columns_batch() -> RecordBatch {
-        let rows: [ColumnRow<'_>; 4] = [
+        let rows: [ColumnRow<'_>; 5] = [
             (
                 "ORDERS",
                 "NOTE",
@@ -677,6 +681,7 @@ pub(crate) mod tests {
                 None,
                 None,
                 Some(100),
+                None,
                 Some("en-ci"),
             ),
             (
@@ -687,6 +692,7 @@ pub(crate) mod tests {
                 "NUMBER",
                 Some(38),
                 Some(0),
+                None,
                 None,
                 None,
                 None,
@@ -702,6 +708,20 @@ pub(crate) mod tests {
                 Some(9),
                 None,
                 None,
+                None,
+            ),
+            (
+                "LINES",
+                "RECEIPT",
+                3,
+                "YES",
+                "BINARY",
+                None,
+                None,
+                None,
+                None,
+                Some(8_388_608),
+                None,
             ),
             (
                 "LINES",
@@ -714,11 +734,12 @@ pub(crate) mod tests {
                 None,
                 None,
                 None,
+                None,
             ),
         ];
         RecordBatch::try_from_iter([
-            ("TABLE_CATALOG", text_column(&[Some("SALES"); 4])),
-            ("TABLE_SCHEMA", text_column(&[Some("PUBLIC"); 4])),
+            ("TABLE_CATALOG", text_column(&[Some("SALES"); 5])),
+            ("TABLE_SCHEMA", text_column(&[Some("PUBLIC"); 5])),
             ("TABLE_NAME", text_column(&rows.map(|row| Some(row.0)))),
             ("COLUMN_NAME", text_column(&rows.map(|row| Some(row.1)))),
             (
@@ -734,8 +755,12 @@ pub(crate) mod tests {
                 "CHARACTER_MAXIMUM_LENGTH",
                 number_column(&rows.map(|row| row.8)),
             ),
-            ("COLLATION_NAME", text_column(&rows.map(|row| row.9))),
-            ("COMMENT", text_column(&[None; 4])),
+            (
+                "CHARACTER_OCTET_LENGTH",
+                number_column(&rows.map(|row| row.9)),
+            ),
+            ("COLLATION_NAME", text_column(&rows.map(|row| row.10))),
+            ("COMMENT", text_column(&[None; 5])),
         ])
         .unwrap()
     }
@@ -766,6 +791,7 @@ pub(crate) mod tests {
                     numeric_scale: Some(0),
                     datetime_precision: None,
                     character_maximum_length: None,
+                    character_octet_length: None,
                     collation_name: None,
                     comment: None,
                 },
@@ -778,6 +804,7 @@ pub(crate) mod tests {
                     numeric_scale: None,
                     datetime_precision: None,
                     character_maximum_length: Some(100),
+                    character_octet_length: None,
                     collation_name: Some("en-ci".to_owned()),
                     comment: None,
                 },
@@ -786,12 +813,21 @@ pub(crate) mod tests {
         let lines = &read[&("SALES".to_owned(), "PUBLIC".to_owned(), "LINES".to_owned())];
         assert!(lines.transient);
         assert_eq!(lines.columns[1].datetime_precision, Some(9));
+        let receipt = &lines.columns[2];
+        assert_eq!(
+            (
+                receipt.character_maximum_length,
+                receipt.character_octet_length
+            ),
+            (None, Some(8_388_608))
+        );
+        assert_eq!(receipt.data_source_type(), "BINARY(8388608)");
     }
 
     #[test]
     fn rows_of_another_shape_are_an_unexpected_catalog_result() {
         let mut columns = columns_batch().columns().to_vec();
-        columns[5] = text_column(&[Some("MAYBE"); 4]);
+        columns[5] = text_column(&[Some("MAYBE"); 5]);
         let schema = columns_batch().schema();
         let columns = RecordBatch::try_new(schema, columns).unwrap();
         assert_eq!(

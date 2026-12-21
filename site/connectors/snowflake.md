@@ -308,7 +308,8 @@ For example, a column `NOTE VARCHAR(100) COLLATE 'en-ci'` appears as:
 { "name": "NOTE", "ordinal_position": 2, "nullable": true,
   "data_type": "TEXT", "numeric_precision": null, "numeric_scale": null,
   "datetime_precision": null, "character_maximum_length": 100,
-  "collation_name": "en-ci", "comment": null }
+  "character_octet_length": null, "collation_name": "en-ci",
+  "comment": null }
 ```
 
 ::: details What a role without full privileges sees
@@ -351,11 +352,13 @@ the connector's tests, not read from an account.
     { "name": "ID", "ordinal_position": 1, "nullable": false,
       "data_type": "NUMBER", "numeric_precision": 38, "numeric_scale": 0,
       "datetime_precision": null, "character_maximum_length": null,
-      "collation_name": null, "comment": null },
+      "character_octet_length": null, "collation_name": null,
+      "comment": null },
     { "name": "NOTE", "ordinal_position": 2, "nullable": true,
       "data_type": "TEXT", "numeric_precision": null, "numeric_scale": null,
       "datetime_precision": null, "character_maximum_length": 100,
-      "collation_name": "en-ci", "comment": null }
+      "character_octet_length": null, "collation_name": "en-ci",
+      "comment": null }
   ],
   "primary_key": { "name": "ORDERS_PK", "columns": ["ID"], "rely": false },
   "unique_keys": [],
