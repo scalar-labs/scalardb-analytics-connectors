@@ -98,9 +98,16 @@
           # The Salesforce CLI, with which the Salesforce connector's org
           # tests prepare their org.
           salesforceCli = pkgs.callPackage ./nix/salesforce-cli.nix { };
-          # Gradle, which builds the Java binding (bindings/java), with the
-          # JDK 11 that the binding targets registered as a Java toolchain.
-          gradle = pkgs.gradle.override { javaToolchains = [ pkgs.jdk11 ]; };
+          # Gradle, which builds the Java binding (bindings/java) and the Spark
+          # adapter (adapters/spark), with the JDKs they target registered as
+          # Java toolchains: 11 for the binding and 17 for the adapter, the
+          # oldest Java that Spark 4 runs on.
+          gradle = pkgs.gradle.override {
+            javaToolchains = [
+              pkgs.jdk11
+              pkgs.jdk17
+            ];
+          };
           # Libraries the workspace links: the ODBC driver manager, and on
           # macOS libiconv.
           libraryPath = pkgs.lib.makeLibraryPath (

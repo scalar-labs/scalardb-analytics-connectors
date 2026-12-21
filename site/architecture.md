@@ -42,9 +42,10 @@ Analytics types to the engine's own types.
 
 Adding a data source adds no adapter, and adding a query engine adds no
 connector. That is the design behind the claim that one connector serves any
-engine. Today the [DuckDB adapter](./guide/duckdb.md) is the one adapter;
-the developer documentation maps Spark, Trino, and DataFusion as future
-adapter integrations.[^engines]
+engine. Today the [DuckDB adapter](./guide/duckdb.md) is the one adapter
+that queries Data Sources. A [Spark adapter](./guide/spark.md) is in
+development, and the developer documentation maps Trino and DataFusion as
+future adapter integrations.[^engines]
 
 ::: info Why it is arranged this way
 Before this design, each engine reached a source through its own path, and the
@@ -109,6 +110,7 @@ crates/connector-sql/     Processing shared by SQL-speaking sources
 crates/connectors/        One crate per connector
 crates/connector-api/     The C API and the assembly of connectors
 adapters/duckdb/          DuckDB adapter (C++, CMake), outside the Cargo workspace
+adapters/spark/           Spark adapter (Java, Gradle), outside the Cargo workspace
 ```
 
 Dependencies point inward, simplified:

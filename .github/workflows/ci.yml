@@ -86,3 +86,41 @@ jobs:
         run: nix develop .#msrv --command cargo build --workspace --all-targets
       - name: Verify MSRV tests
         run: nix develop .#msrv --command cargo test --workspace
+
+  # The Spark adapter (adapters/spark), on every Spark line its build lists, in
+  # a job of its own: the checks job has no disk to spare for Spark's jars,
+  # about 0.5 GB of jars in Gradle's cache for the two lines.
+  spark-adapter:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # As in the checks job, for the connector libraries the tests build.
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Room for the development shell, Spark's jars, and one build of the
+      # connector libraries: the two SDKs the checks job removes first. This
+      # job pulls no database image, so the Android SDK stays.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/.ghcup
+          df -h /
+      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31
+      # The checks job's Nix store cache, which holds the default development
+      # shell this job uses, restored but never saved: a second store of
+      # several GB would compete with it for the repository's cache space.
+      - uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-checks-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**', 'devshell.toml', 'packaging/dependencies.json') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-checks-
+      - name: Prepare development shell
+        run: nix develop --command true
+      # Builds the connector libraries for the tests through the binding's
+      # project, then compiles, tests, and packs the adapter for each Spark
+      # line. Only the adapter's project is built: the checks job builds and
+      # tests the binding.
+      - name: Build and test Spark adapter
+        run: nix develop --command gradle :scalardb-analytics-connectors-spark:build --console=plain

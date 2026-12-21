@@ -3,7 +3,8 @@
 An engine adapter connects one query engine to every connector. It lives
 under `adapters/<engine>`, in the engine's language, and depends only on the
 C API of the connector API library. The DuckDB adapter is the one adapter
-today, and this page uses it as the worked example.
+that queries Data Sources today, and this page uses it as the worked example.
+A [Spark adapter](../guide/spark.md) is in development.
 
 ::: tip The full conventions
 This page is a guide. The binding conventions are in
