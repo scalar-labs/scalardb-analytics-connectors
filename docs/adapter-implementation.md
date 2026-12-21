@@ -27,7 +27,9 @@ opening comment states the conventions for errors, text, bytes, input copies,
 and timeouts; each function's comment states the lifetime of what it returns.
 The library exports only `scalardb_analytics_connector_api`, which returns the
 table of every other function; the function names below are that table's
-members.
+members. An adapter on the JVM calls the same functions through the Java
+binding
+([Layer the caller APIs over one library](design/layer-caller-apis-over-one-library.md)).
 
 ### Units an adapter holds
 
