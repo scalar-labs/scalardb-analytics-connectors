@@ -5,8 +5,9 @@ The Query Engine Adapter for Apache Spark, in Java, on top of the
 4.0 and 4.1, for Java 17, the oldest Java that Spark 4 runs on. Spark 4 is
 published for Scala 2.13 only, and the adapter's public API has no Scala types.
 
-So far the module only loads and initializes the connector library in a Spark
-driver or executor. The catalog, pushdown, and reads follow in the sub-issues
+So far the module loads and initializes the connector library in a Spark
+driver or executor, and provides a read-only catalog of a Data Source's
+namespaces, tables, and schemas. Pushdown and reads follow in the sub-issues
 of [#18](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/18).
 
 ## Library initialization
@@ -70,6 +71,204 @@ Spark's classpath at startup, with `--jars`, `spark.jars`, or
 with `ADD JAR` in a REPL or as a Spark Connect artifact. With a second class
 loader, the library fails to load and the message says why.
 
+## Catalog
+
+`SparkConnectorCatalog` is a Spark catalog (`TableCatalog` and
+`SupportsNamespaces`) of one Data Source. It lists the Data Source's
+namespaces and tables and gives each table the schema of its table metadata.
+It is read-only.
+
+```properties
+spark.sql.catalog.pg                   = com.scalar.db.analytics.connector.spark.SparkConnectorCatalog
+spark.sql.catalog.pg.connector         = postgresql
+spark.sql.catalog.pg.option.host       = 127.0.0.1
+spark.sql.catalog.pg.option.port       = 5432
+spark.sql.catalog.pg.option.database   = shop
+spark.sql.catalog.pg.option.user       = analyst
+spark.sql.catalog.pg.option.password   = ...
+```
+
+```sql
+SHOW NAMESPACES IN pg;
+SHOW TABLES IN pg.public;
+DESCRIBE TABLE pg.public.orders;
+```
+
+### Catalog options
+
+Spark passes the keys under `spark.sql.catalog.<name>.` to the catalog when it
+first uses it:
+
+| Key | Value | When unset |
+| --- | --- | --- |
+| `connector` | The Connector's name, as the library's static information lists it | Required |
+| `option.<name>` | The connection option `<name>`, passed to the Connector as it is | The Connector's default, if it has one |
+| `connectionTimeout` | The limit on connecting while the Data Source and its sessions open, which cannot be cancelled | `30s` |
+| `metadataTimeout` | The limit on each namespace list, table list, and table metadata request | `60s` |
+
+- The catalog's own keys match in any case. An option's name is passed as
+  spelled, since the Connector names its options.
+- A timeout is a positive Spark time string, such as `30s`, `500ms`, or `5min`;
+  a number alone is milliseconds. A request over its limit fails with the
+  `timeout` kind.
+- Any other key fails the catalog, so that a misspelled key is not ignored.
+  Error messages name the key, never its value.
+- The connector library's process settings are not catalog options
+  ([Configuration](#configuration)).
+
+### Credentials
+
+Connection option values may be credentials. The catalog writes none to an
+error message, log line, `toString`, table property, or plan, and the binding
+erases the copies it passes to the library. Spark itself shows its
+configuration in the Environment tab of its UI, in event logs, and in the
+output of `SET`, with the values redacted whose keys match
+`spark.redaction.regex`. Its default on Spark 4.0 and 4.1,
+`(?i)secret|password|token|access[.]?key|credential`, matches options such as
+`option.password` and `option.secret_access_key`, but not every secret: the
+Salesforce Connector's `private_key` is one it misses. The library's static
+information says which options are secret, and the catalog logs a warning
+naming the key of each secret option set that `spark.redaction.regex` does
+not match. Extend the regex when the application starts, such as with
+`|private_key`; the Spark configuration cannot change it later.
+
+A SQL user can define a catalog with `SET spark.sql.catalog.<name>...` and
+open a Data Source from the driver with any options, as with any Spark
+catalog. This cannot make the process load native code, because the driver
+directories are not catalog options.
+
+### Namespaces and tables
+
+- A namespace is the Data Source's name path as it is. The PostgreSQL
+  Connector's namespaces are the schemas of the database it connects to, so
+  in `pg.public.orders` the namespace is `public` and the table `orders`; with
+  a Connector whose namespaces have two names, such as `[test, public]`, the
+  table is `cat.test.public.orders`. Spark's namespaces nest, so the root lists
+  the first names (`test`), and each namespace lists the namespaces directly
+  inside it (`test.public`).
+- Names are matched exactly as the Data Source spells them, as the connector
+  contract's name filters do, with no case folding.
+- A range of namespaces or tables that the Connector could not read is not
+  listed. Asking for a namespace or its tables inside such a range fails
+  with `SparkConnectorException`, rather than reporting the namespace missing,
+  because the range may hold it.
+- A table's schema holds the columns that have a Spark type, in the Data
+  Source's order, with their nullability. A column without one is left out,
+  because it never reaches a read: an unsupported column, a column whose type
+  could not be read, or an Analytics type with no Spark type
+  ([Type mapping](#type-mapping)). Naming it fails as an unknown column.
+
+Each table has these properties, which `SHOW TBLPROPERTIES` and
+`DESCRIBE TABLE EXTENDED` show:
+
+| Property | Value |
+| --- | --- |
+| `scalardb.analytics.table_kind` | `TABLE`, `VIEW`, `EXTERNAL`, or the source's own term for another kind |
+| `scalardb.analytics.complete` | `false` when the table metadata is incomplete: an item could not be read, or the source may hide columns the credential may not read |
+| `scalardb.analytics.omitted_columns` | The columns left out of the schema, each with why; absent when none is |
+
+The state of a table's metadata decides what Spark gets
+([Missing information](../../docs/connector-contract.md#missing-information)):
+
+| Table metadata | Spark |
+| --- | --- |
+| Complete or incomplete | The table, with the columns that were read |
+| Does not exist | `NoSuchTableException`, so the table is missing |
+| Permission denied | `SparkConnectorException`: the table exists |
+| Not found | `SparkConnectorException`: the Data Source omits tables the credential may not read, so the table may exist |
+
+Only "does not exist" makes a table missing, so `tableExists` answers false
+only for it and fails for the other two, as the DuckDB adapter does. The
+reasons the Connector gives for those states may carry Data Source text, so
+messages leave them out.
+
+Tables cannot be read yet: a table has no capabilities, so Spark refuses a
+query that scans it while analyzing it (`UNSUPPORTED_FEATURE.TABLE_OPERATION`).
+`DESCRIBE`, `SHOW TABLES`, `SHOW COLUMNS`, and `SHOW TBLPROPERTIES` work.
+
+Writes and DDL fail: the catalog throws `UnsupportedOperationException` for
+creating, altering, dropping, purging, or renaming tables and for creating,
+altering, or dropping namespaces, and Spark refuses writes to a table without
+capabilities.
+
+### Errors
+
+A request that fails throws `SparkConnectorException`, an unchecked exception
+whose message says what the catalog was doing and the error's kind as the
+contract names it, as the DuckDB adapter's messages do:
+
+```text
+ScalarDB Analytics could not read the table metadata of public.orders in catalog pg: connection: ... (Data Source code 08006)
+```
+
+Its cause is the binding's `ConnectorException`, with the kind, whether the
+request may be retried, and the Data Source's own code and message. That
+message may contain user data, so it stays out of the exception's message.
+Spark's own exception types do not fit: `AnalysisException` is checked, and
+the catalog methods declare only its `NoSuch*` subclasses.
+
+### Lifecycle
+
+- Spark initializes a catalog on its first use in a session. The catalog then
+  initializes the connector library if no one has
+  ([Library initialization](#library-initialization)) and opens the Data
+  Source. When that fails, Spark keeps no catalog, and its next use tries
+  again with the options then set.
+- The catalog runs each request on a session of its own, taken from a pool or
+  opened, so requests from several threads run at once and each session is
+  used by one thread at a time
+  ([Units and concurrency](../../docs/connector-contract.md#units-and-concurrency)).
+  A session whose request failed is closed rather than reused. The pool holds
+  as many sessions as requests ran at once.
+- Nothing is cached: each `loadTable` reads the table's metadata again, so a
+  query sees the source's current schema. A list that comes back empty takes
+  a second request, to tell an empty namespace from a missing one.
+- Spark never closes a catalog, so the catalog closes its sessions and Data
+  Source when the Spark application ends. Each `SparkSession` has catalogs of
+  its own, and so Data Sources of its own, which also close only then.
+- Spark gives a catalog call no way to be cancelled, so cancelling a query
+  does not stop a request already sent to the Data Source; it ends when the
+  source answers or its timeout passes.
+
+## Type mapping
+
+Each Analytics type maps to one Spark type
+([Execution](../../docs/analytics-types.md#execution)). The mapping is the
+same on Spark 4.0 and 4.1, since both lines are built from the same sources.
+
+| Analytics type | Spark type | Loss |
+| --- | --- | --- |
+| Boolean | BooleanType | Lossless |
+| Byte, SmallInt, Int, BigInt | ByteType, ShortType, IntegerType, LongType | Lossless |
+| UnsignedByte, UnsignedSmallInt, UnsignedInt | ShortType, IntegerType, LongType | Spark has no unsigned integers; the next wider signed type holds every value, and the type no longer says that values are never negative |
+| UnsignedBigInt | DecimalType(20, 0) | Spark's widest integer is signed 64-bit; a 20-digit decimal holds every value, and the value is no longer an integer type |
+| Float, Double | FloatType, DoubleType | Lossless |
+| Decimal(p, s), p ≤ 38, s ≥ 0 | DecimalType(p, s) | Lossless |
+| Decimal(p, s), s < 0, p − s ≤ 38 | DecimalType(p − s, 0) | Spark refuses a negative scale by default; a scale of 0 with −s more digits holds every value, as Decimal(10, −2) in DecimalType(12, 0), and the declared precision is lost |
+| Decimal(p, s), p > 38 or p − s > 38 | None | Spark decimals hold at most 38 digits; the column is left out of the schema |
+| Text | StringType | Lossless |
+| Blob | BinaryType | Lossless |
+| Date | DateType | Lossless |
+| Time | StringType | Spark 4.0 has no time-of-day type; the value is the text `HH:mm:ss.SSSSSS`, whose fixed width keeps the order and equality of the times |
+| Timestamp | TimestampNTZType | Lossless |
+| TimestampTz | TimestampType | Lossless; Spark shows the instant in the session time zone |
+| Duration | DayTimeIntervalType(DAY, SECOND) | Lossless: microseconds, as Spark reads an Arrow duration |
+| Interval | CalendarIntervalType | Nanoseconds are truncated to microseconds |
+| Array(T) | ArrayType of T's type, with the element nullability | As T |
+| Map(K, V) | MapType of K's and V's types, with the value nullability | As K and V |
+| Struct(...) | StructType of the fields' types, with their names and nullability | As each field |
+| Uuid | StringType | The type's meaning is lost, and values are handled as strings |
+| Json | StringType | The JSON type is lost; the text is kept |
+| Enum | StringType | The member set and order are lost |
+| Year | ShortType | The meaning of a year is lost |
+| TimeWithTimeZone | StringType | The time-of-day meaning is lost; the text is kept |
+
+A nested type whose part has no Spark type, such as an Array of
+Decimal(50, 2), has none either. Reads ([#66](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/66))
+convert values that do not arrive in the Arrow form Spark reads for the mapped
+type, such as unsigned integers, negative-scale decimals, and Time, and add
+the comparisons the adapter offers with how Spark compares each type.
+
 ## Native libraries
 
 The jar carries the adapter's classes and the binding's classes. The binding
@@ -104,7 +303,7 @@ that Spark's launcher passes on Java 17. They need no Docker.
   for its own tests: the test library `libconnector_api`, with the SDK's test
   Connector and the PostgreSQL Connector, built by `cargo build-test-library`,
   and `libconnector_api_jni`, both in the repository's `target/test-library`.
-- **Coverage:**
+- **Library initialization:**
   - reading the configuration (keys, environment fallback, empty values,
     relative paths, invalid paths not echoed);
   - initialization on the driver and in tasks, including concurrent first calls;
@@ -112,6 +311,25 @@ that Spark's launcher passes on Java 17. They need no Docker.
   - a configured library file;
   - a `SET` in the session that does not change the settings;
   - failures that are not cached.
+- **Catalog**, against the test Connector's catalog (`TestCatalog` in
+  `crates/connector-sdk/src/test_connector.rs`), through the catalog's methods
+  and through Spark SQL:
+  - the catalog options, their errors, and their `toString`;
+  - nested namespaces, tables per namespace, missing and unreadable namespaces;
+  - the schema of a column of every Analytics type kind, nullability, and the
+    columns left out; the type mapping of parameters the fixtures lack, such
+    as wide and negative-scale decimals and nested types, built through the
+    binding's package (`MetadataValues`);
+  - each table metadata state, and `tableExists`;
+  - errors of the `data source`, `timeout`, `internal`, and `invalid settings`
+    kinds with their messages, and every kind's name;
+  - DDL refused and scans refused at analysis;
+  - the token option in no message, stack trace, `toString`, property, Spark
+    output, or captured log line, and the warning for a secret option that
+    `spark.redaction.regex` does not match;
+  - requests on 8 threads at once while another blocks until its timeout;
+  - the Data Source closed when the application ends, and a failed
+    initialization tried again.
 - **One JVM per test class**, because loading and initialization are once per
   process. The Gradle task sets both environment variables for the tests.
 

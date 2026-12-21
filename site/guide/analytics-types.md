@@ -39,8 +39,9 @@ map to TimeWithTimeZone, and the Analytics rule decides:
 
 Each connector page states how its source compares each type differently and
 which comparisons it runs at the source ([Connectors](../connectors.md)).
-The DuckDB page does the same for DuckDB
-([Type mapping](./duckdb.md#type-mapping)).
+The DuckDB and Spark pages do the same for their engines
+([DuckDB type mapping](./duckdb.md#type-mapping),
+[Spark type mapping](./spark.md#type-mapping)).
 
 ::: tip A comparison without an Analytics meaning
 Where the table below defines no equality or ordering, a comparison has no
@@ -107,7 +108,9 @@ converted to a nearby type.
 
 Selecting an unsupported column fails, and its values are never read. In
 DuckDB, `SELECT *` leaves such columns out
-([Columns without an Analytics type](./duckdb.md#columns-without-an-analytics-type)).
+([Columns without an Analytics type](./duckdb.md#columns-without-an-analytics-type)),
+and in Spark the table's schema does
+([Columns without a Spark type](./spark.md#columns-without-a-spark-type)).
 
 ::: warning Values a supported column cannot carry
 A supported column can still hold a value its Analytics type cannot carry
