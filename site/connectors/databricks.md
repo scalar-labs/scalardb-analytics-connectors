@@ -63,6 +63,10 @@ contains a dot, write it in double quotes in SQL, as in
 `dbx."main.sales".orders`
 ([Schemas and tables](../guide/duckdb.md#schemas-and-tables)).
 
+`catalog` is compared exactly with the stored name, without case folding, so
+give it as stored. Unity Catalog keeps names in lower case, so
+`catalog 'Main'` lists nothing for the catalog `main`.
+
 ::: tip Keep credentials out of statements
 A DuckDB secret can hold the connection options instead of the ATTACH
 statement ([Using with DuckDB](../guide/duckdb.md)).
