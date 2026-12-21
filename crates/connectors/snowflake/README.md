@@ -5,11 +5,11 @@ ADBC Driver Foundry Snowflake driver (ADBC access). It reads each database's
 `INFORMATION_SCHEMA`, and `SHOW ... KEYS` for key columns, and maps
 Snowflake types by its [type mapping](#type-mapping).
 
-The connector has not yet run against an account. What the driver does was
-read from its source and its dependencies at the shipped version, and what
-Snowflake returns from its documentation. What neither settles is marked as
-to verify, and [Known limitations](#known-limitations) lists each item; the
-[conformance suite](#tests) checks them once it runs.
+The [conformance suite](#tests) has passed against an account
+([Compatibility](#compatibility)). What it does not exercise was read from
+the driver's source and its dependencies at the shipped version, and from
+Snowflake's documentation; what neither settles is marked as to verify, and
+[Known limitations](#known-limitations) lists each item.
 
 ## Data Source access
 
@@ -127,7 +127,7 @@ loads turns this off.
 
 | Dependency | Used for | Ships with the connector | Tested versions |
 | --- | --- | --- | --- |
-| ADBC Driver Foundry Driver for Snowflake (Apache-2.0) | Data Source access | Yes | None: no account has been tested |
+| ADBC Driver Foundry Driver for Snowflake (Apache-2.0) | Data Source access | Yes | go/v1.16.0 ([Compatibility](#compatibility)) |
 
 The driver is one self-contained shared library, built from Go with
 gosnowflake, Apache Arrow for Go, and Go's own TLS, that references only
@@ -364,33 +364,24 @@ Binary values, times, `LIKE`, and `LIMIT` stay local.
 
 An account run found one deviation, the error kind of a timestamp outside
 the nanosecond range ([Coverage](#coverage)), which the conformance fixture
-states. To verify against an account, each checked by the suite where it
-can be:
+states. To verify against an account:
 
-- the Arrow types the driver returns for each Snowflake type
-  ([Coverage](#coverage)), and that it misreads `TIME(p)` at precisions that
-  are not a multiple of 3;
-- the `INFORMATION_SCHEMA` spellings: the `DATA_TYPE` values, the default
-  `CHARACTER_MAXIMUM_LENGTH` of `VARCHAR` (16777216), that `BINARY` reports
-  no length, the `TABLE_TYPE` values and `IS_*` flags, and the nullability
-  of view columns;
-- the output columns of `SHOW PRIMARY KEYS`, `SHOW UNIQUE KEYS`, and
-  `SHOW IMPORTED KEYS`, which are read by name, and whether `SHOW IMPORTED
-  KEYS` names a referenced table the role cannot see;
-- that a text column without a collation compares its UTF-8 bytes, and that
-  `DEFAULT_DDL_COLLATION` shows in `COLLATION_NAME`
-  ([Type mapping](#type-mapping));
-- that Snowflake compares NaN as equal to itself and above every number, and
-  -0 as equal to 0, as it documents, and reads a literal in exponent
-  notation, such as `1e-1`, as `FLOAT`;
-- whether a view column's `COLLATION_NAME` reports the collation of its
-  query, which would let text comparisons on views run remotely;
-- the error numbers the error table reads, below;
-- the cancellation described below, including that dropping the read's
-  stream stops its downloads;
+- stopping a statement already running at Snowflake by cancel or timeout,
+  and releasing a stream while its downloads are in flight: the suite's stop
+  cases interrupt before the statement runs, as described below
+  ([#105](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/105));
+- that `ABORT_DETACHED_QUERY` stops the query left behind when the network
+  stays down;
 - whether an `INFORMATION_SCHEMA` query of a large database fails with
   `Information schema query returned too much data`: the lists filter by
-  schema only when the request names schemas.
+  schema only when the request names schemas;
+- what the suite does not exercise: that the driver misreads `TIME(p)` at
+  precisions that are not a multiple of 3, that `DEFAULT_DDL_COLLATION`
+  shows in `COLLATION_NAME` ([Type mapping](#type-mapping)), whether a view
+  column's `COLLATION_NAME` reports the collation of its query, which would
+  let text comparisons on views run remotely, and the error numbers below
+  other than 390100 and 2003 (390144, 390189, 3001, and which of 390201 and
+  606 a missing warehouse returns).
 
 Errors are classified by Snowflake's error number, which the driver passes
 as the vendor code, and SQLSTATE, and by the text of the driver's own
@@ -479,8 +470,10 @@ Only combinations that passed this crate's tests are listed.
 
 | Snowflake | ADBC driver | Platform |
 | --- | --- | --- |
+| Service as of 2026-12-21 | go/v1.16.0 | Linux x86_64 (GitHub Actions) |
 
-No account has been tested.
+The suite passed against the enterprise CI's account on 2026-12-21 and runs
+there weekly ([Tests](#tests)).
 
 ## Tests
 

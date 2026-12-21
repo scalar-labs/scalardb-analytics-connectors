@@ -159,7 +159,7 @@ The connector is in the packages of every platform.
 
 | Dependency | License | Included in the package | Tested version |
 | --- | --- | --- | --- |
-| ADBC Driver Foundry Driver for Snowflake | Apache-2.0 | Yes | None yet ([Tested versions](#tested-versions)) |
+| ADBC Driver Foundry Driver for Snowflake | Apache-2.0 | Yes | 1.16.0 ([Tested versions](#tested-versions)) |
 
 The package carries driver 1.16.0. The connector accepts driver versions from
 1.16.0 up to, but excluding, 1.17.0.[^driver]
@@ -226,8 +226,8 @@ query engine instead.
 not yet evaluated at Snowflake, so they run in the query engine.
 
 This is the connector's understanding of Snowflake's behavior, from its
-documentation; the connector has not yet run against an account
-([Known limitations](#known-limitations)).
+documentation; the parts the connector's test suite does not exercise are
+not yet verified against an account ([Known limitations](#known-limitations)).
 :::
 
 ### Not mapped
@@ -387,17 +387,16 @@ depend on where its filter runs; see
 
 ## Known limitations
 
-The connector has not yet run against an account. Its type mapping, error
-handling, and cancellation follow the driver's source and Snowflake's
-documentation, and these are not yet verified:
+The connector's test suite has passed against an account
+([Tested versions](#tested-versions)). These follow the driver's source and
+Snowflake's documentation and are not yet verified:
 
-- the Arrow types the driver returns for each Snowflake type, and the
-  spellings `INFORMATION_SCHEMA` and `SHOW ... KEYS` return;
-- that a text column without a collation compares its UTF-8 bytes, and that
-  a column created under a `DEFAULT_DDL_COLLATION` shows that collation in
-  `COLLATION_NAME`;
-- that Snowflake compares NaN and -0 as it documents;
-- the error numbers the connector reads;
+- stopping a query already running at Snowflake by cancelling a read or by
+  its timeout;
+- that a column created under a `DEFAULT_DDL_COLLATION` shows that collation
+  in `COLLATION_NAME`;
+- the error numbers the connector reads, other than those of a rejected
+  password, a missing warehouse, and a missing table;
 - whether an `INFORMATION_SCHEMA` query of a large database fails with
   `Information schema query returned too much data`.
 
@@ -414,10 +413,12 @@ start; external tables have no such guarantee.
 
 ## Tested versions
 
-No combination of Snowflake, driver, and platform has been tested yet. The
-connector's conformance suite is set to run against an account weekly and
-by hand, and not for each pull request. Its unit tests and its tests of the
-driver against a local listener need no account.
+Tested by the connector's test suite against a Snowflake account, first on
+2026-12-21 and weekly thereafter, not for each pull request:
+
+| Snowflake | ADBC driver | Platform |
+| --- | --- | --- |
+| Service as of 2026-12-21 | 1.16.0 | Linux x86_64 |
 
 The full developer reference is the connector's
 [README](https://github.com/scalar-labs/scalardb-analytics-connectors/blob/main/crates/connectors/snowflake/README.md).
