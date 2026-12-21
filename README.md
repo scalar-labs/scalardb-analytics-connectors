@@ -19,7 +19,9 @@ implemented on them.
 The C API library includes a Connector when it is built with that Connector's
 feature, such as `cargo build -p connector-api --features postgresql`. The
 DuckDB adapter attaches Data Sources to DuckDB through that library
-([adapters/duckdb](adapters/duckdb/README.md)).
+([adapters/duckdb](adapters/duckdb/README.md)), and the Java binding calls it
+from the JVM through a separate JNI library
+([bindings/java](bindings/java/README.md)).
 
 ## Workspace layout
 
@@ -31,7 +33,9 @@ crates/connector-odbc/     ODBC access implementation
 crates/connector-sql/      Shared SQL-family processing
 crates/connectors/         Connector implementations
 crates/connector-api/      C API implementation and connector assembly
+crates/connector-api-jni/  JNI layer of the Java binding, a caller of the C API
 adapters/duckdb/           DuckDB Query Engine adapter (C++, CMake), outside the Cargo workspace
+bindings/java/             Java binding of the C API (Java, a project of the root Gradle build), outside the Cargo workspace
 packaging/                 Distribution package build and check
 ```
 
@@ -114,14 +118,25 @@ nix develop .#msrv --command cargo build --workspace --all-targets
 nix develop .#msrv --command cargo test --workspace
 ```
 
-The DuckDB adapter builds against the C API library with the Connectors its
-tests open, and its PostgreSQL tests also need Docker:
+The DuckDB adapter's tests and the Java binding's tests share one build of the
+C API library, the test library, with the Connectors they open:
+`cargo build-test-library` (`.cargo/config.toml`) builds it into
+`target/test-library`, and both builds run it. The DuckDB adapter's PostgreSQL
+tests also need Docker:
 
 ```sh
-nix develop --command cargo build -p connector-api --features test-connector,postgresql
 nix develop --command cmake -S adapters/duckdb -B target/duckdb-adapter -G Ninja
 nix develop --command cmake --build target/duckdb-adapter
 nix develop --command ctest --test-dir target/duckdb-adapter --output-on-failure
+```
+
+The Gradle build runs from the repository root (`settings.gradle.kts`) with the
+development shell's Gradle; there is no wrapper. The Java binding is the
+project `:scalardb-analytics-connector`, built by its path. Its build builds
+the test library and the JNI library and runs the Java tests against them:
+
+```sh
+nix develop --command gradle :scalardb-analytics-connector:build
 ```
 
 ## Documentation site

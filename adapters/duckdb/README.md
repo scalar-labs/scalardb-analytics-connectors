@@ -258,12 +258,13 @@ change.
 
 ## Building and testing
 
-The connector API library is built first, with the Connectors the tests open;
-CMake links the extension and the tests against it. The PostgreSQL tests start
-a PostgreSQL server in Docker, as the PostgreSQL Connector's own tests do.
+The build first builds the connector API library with the Connectors the tests
+open, by `cargo build-test-library` (`.cargo/config.toml`), into
+`target/test-library`, where the Java binding's tests use the same build; CMake
+links the extension and the tests against it. The PostgreSQL tests start a
+PostgreSQL server in Docker, as the PostgreSQL Connector's own tests do.
 
 ```sh
-nix develop --command cargo build -p connector-api --features test-connector,postgresql
 nix develop --command cmake -S adapters/duckdb -B target/duckdb-adapter -G Ninja
 nix develop --command cmake --build target/duckdb-adapter
 nix develop --command ctest --test-dir target/duckdb-adapter --output-on-failure

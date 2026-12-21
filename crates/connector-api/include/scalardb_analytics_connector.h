@@ -10,6 +10,8 @@
  * Conventions:
  * - A function that can fail returns NULL on success, or an error the caller
  *   frees with error_free.
+ * - A function writes its outputs only when it succeeds: a function that
+ *   fails writes none of its outputs.
  * - Input text is a NUL-terminated UTF-8 `const char*`.
  * - Output text is UTF-8 with a length and a NUL terminator after it, so
  *   `data` is usable as a C string; text from a Data Source that contains
