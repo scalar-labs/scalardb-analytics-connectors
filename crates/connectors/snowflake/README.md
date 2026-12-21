@@ -379,7 +379,8 @@ states. To verify against an account:
   precisions that are not a multiple of 3, that `DEFAULT_DDL_COLLATION`
   shows in `COLLATION_NAME` ([Type mapping](#type-mapping)), whether a view
   column's `COLLATION_NAME` reports the collation of its query, which would
-  let text comparisons on views run remotely, and the error numbers below
+  let text comparisons on views run remotely, whether `SHOW IMPORTED KEYS`
+  names a referenced table the role cannot see, and the error numbers below
   other than 390100 and 2003 (390144, 390189, 3001, and which of 390201 and
   606 a missing warehouse returns).
 
