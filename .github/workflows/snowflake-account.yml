@@ -14,6 +14,11 @@ on:
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
+  # Temporary, for the first run against the account before merge; remove
+  # before merging PR #63.
+  push:
+    branches:
+      - feat/snowflake-connector
 
 permissions:
   contents: read
