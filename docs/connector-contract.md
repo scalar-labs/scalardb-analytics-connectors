@@ -884,9 +884,11 @@ not part of the result.
 The remote execution can run in another process, as when a Query Engine plans
 on one node and reads on another. The planning process encodes it as opaque
 bytes; the reading process restores them and starts the read on a session it
-opened itself from its own registration settings. The bytes are valid only for
-the library version that produced them, which holds because the library and its
-callers are updated together
+opened itself. The caller supplies that process's connection settings
+separately from the bytes: the process holds them itself, or the planning
+process sends them to it. The bytes are valid only for the library version that
+produced them, which holds because the library and its callers are updated
+together
 ([Compatibility and versions](#compatibility-and-versions)). They carry no
 credentials and no local plan. The library version and the Data Source are not
 checked on restore; bytes that cannot be restored are `invalid request`.

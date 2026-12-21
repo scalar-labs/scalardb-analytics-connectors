@@ -153,7 +153,7 @@ itself, through `execute_planned` with `Connector::read`:
 ~~~text
 planning process                       reading process
 PlannedPushdown.remote                 opens its own Data Source and session
-  -> to_bytes                            from its registration settings
+  -> to_bytes                            from the connection settings it is given
   -> byte[] inside the Adapter's         RemoteExecution::from_bytes
      split or partition  ------------->   -> execute_planned(output_schema, deadline,
                                                start = Connector::read(session, remote))
@@ -166,8 +166,10 @@ PlannedPushdown.remote                 opens its own Data Source and session
   version that produced them. The planning and reading processes run the same
   library because the library and its callers are updated together
   ([Compatibility and versions](connector-contract.md#compatibility-and-versions)).
-- Credentials, connections, and the local plan are not carried. The local plan
-  was consumed when the Adapter adopted the proposal in the planning process.
+- Credentials, connections, and the local plan are not carried. An Adapter
+  whose reading process does not hold the connection settings sends them
+  separately from these bytes. The local plan was consumed when the Adapter
+  adopted the proposal in the planning process.
 - Neither the library version nor the Data Source is checked when bytes are
   restored. Passing bytes to another library version or another Data Source is
   a caller error. Bytes that cannot be restored are `invalid request`.
