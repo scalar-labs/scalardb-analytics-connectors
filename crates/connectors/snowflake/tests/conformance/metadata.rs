@@ -2,8 +2,9 @@
 //!
 //! The Data Source types below are `INFORMATION_SCHEMA.COLUMNS`' `DATA_TYPE`
 //! and parameters as Snowflake documents them, such as the default length
-//! of `VARCHAR`; the suite checks them. Which length column Snowflake fills
-//! for `BINARY` is not documented, so its expectation follows the account.
+//! of `VARCHAR`; the suite checks them. `INFORMATION_SCHEMA.COLUMNS` reports
+//! no length for `BINARY` (observed on the account), so its type is bare
+//! `BINARY`.
 
 use std::collections::BTreeSet;
 
@@ -199,7 +200,7 @@ fn value_types(fixture: &SnowflakeFixture) -> TableMetadata {
             ("LABEL", true, mapped("TEXT(16777216)", Text)),
             ("BOUNDED", true, mapped("TEXT(10)", Text)),
             ("FIXED", true, mapped("TEXT(5)", Text)),
-            ("BYTES", true, mapped(&binary_type(fixture), Blob)),
+            ("BYTES", true, mapped("BINARY", Blob)),
             ("DAY", true, mapped("DATE", Date)),
             ("MOMENT", true, mapped("TIME(9)", Time)),
             ("WHOLE_SECONDS", true, mapped("TIME(0)", Time)),
@@ -234,44 +235,6 @@ fn value_types(fixture: &SnowflakeFixture) -> TableMetadata {
         ]),
         Vec::new(),
     )
-}
-
-/// The Data Source type of `VALUE_TYPES.BYTES`, a `BINARY` declared without
-/// a length. Snowflake's documentation gives its default length, 8388608
-/// bytes, but not whether `INFORMATION_SCHEMA.COLUMNS` reports it in
-/// `CHARACTER_MAXIMUM_LENGTH` (an account run showed NULL) or
-/// `CHARACTER_OCTET_LENGTH`. A length the account reports must be that
-/// default; with none, the type is bare `BINARY`.
-fn binary_type(fixture: &SnowflakeFixture) -> String {
-    for column in ["CHARACTER_MAXIMUM_LENGTH", "CHARACTER_OCTET_LENGTH"] {
-        let reported = fixture.account.try_sql(&format!(
-            "SELECT {column} FROM \"{}\".INFORMATION_SCHEMA.COLUMNS \
-             WHERE TABLE_SCHEMA = '{}' AND TABLE_NAME = 'VALUE_TYPES' \
-             AND COLUMN_NAME = 'BYTES'",
-            fixture.account.database.replace('"', "\"\""),
-            fixture.schema.replace('\'', "''")
-        ));
-        eprintln!("VALUE_TYPES.BYTES {column}: {reported:?}");
-    }
-    let lengths = fixture
-        .account
-        .try_sql(&format!(
-            "SELECT COALESCE(CHARACTER_MAXIMUM_LENGTH, CHARACTER_OCTET_LENGTH) \
-             FROM \"{}\".INFORMATION_SCHEMA.COLUMNS \
-             WHERE TABLE_SCHEMA = '{}' AND TABLE_NAME = 'VALUE_TYPES' \
-             AND COLUMN_NAME = 'BYTES'",
-            fixture.account.database.replace('"', "\"\""),
-            fixture.schema.replace('\'', "''")
-        ))
-        .expect("the fixture reads its column's length");
-    match lengths.as_slice() {
-        [Some(length)] => {
-            assert_eq!(*length, 8_388_608, "BINARY's default length");
-            format!("BINARY({length})")
-        }
-        [None] => "BINARY".to_owned(),
-        other => panic!("one BYTES column, not {other:?}"),
-    }
 }
 
 /// A key of a standard table, which Snowflake does not enforce.

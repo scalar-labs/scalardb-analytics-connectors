@@ -85,7 +85,6 @@ mod tests {
             numeric_scale: None,
             datetime_precision: None,
             character_maximum_length: None,
-            character_octet_length: None,
             collation_name: None,
             comment: None,
         }

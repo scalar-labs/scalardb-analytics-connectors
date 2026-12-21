@@ -179,7 +179,8 @@ The source type of a column is its `DATA_TYPE` in
 `NUMBER(38,0)`, `TEXT(16777216) COLLATE 'en-ci'`, or `TIMESTAMP_NTZ(9)`.
 Snowflake has resolved aliases there: `INT` and the other integer types are
 `NUMBER(38,0)`, `VARCHAR`, `STRING`, and `CHAR` are `TEXT`, `DOUBLE` and
-`REAL` are `FLOAT`, and `DATETIME` is `TIMESTAMP_NTZ`.
+`REAL` are `FLOAT`, and `DATETIME` is `TIMESTAMP_NTZ`. Snowflake reports no
+length for `BINARY` there, so its source type is bare `BINARY`.
 
 The last column lists the comparisons between two values of the type that
 Snowflake evaluates; a dash means the query engine evaluates them after the
@@ -307,8 +308,7 @@ For example, a column `NOTE VARCHAR(100) COLLATE 'en-ci'` appears as:
 { "name": "NOTE", "ordinal_position": 2, "nullable": true,
   "data_type": "TEXT", "numeric_precision": null, "numeric_scale": null,
   "datetime_precision": null, "character_maximum_length": 100,
-  "character_octet_length": null, "collation_name": "en-ci",
-  "comment": null }
+  "collation_name": "en-ci", "comment": null }
 ```
 
 ::: details What a role without full privileges sees
@@ -351,13 +351,11 @@ the connector's tests, not read from an account.
     { "name": "ID", "ordinal_position": 1, "nullable": false,
       "data_type": "NUMBER", "numeric_precision": 38, "numeric_scale": 0,
       "datetime_precision": null, "character_maximum_length": null,
-      "character_octet_length": null, "collation_name": null,
-      "comment": null },
+      "collation_name": null, "comment": null },
     { "name": "NOTE", "ordinal_position": 2, "nullable": true,
       "data_type": "TEXT", "numeric_precision": null, "numeric_scale": null,
       "datetime_precision": null, "character_maximum_length": 100,
-      "character_octet_length": null, "collation_name": "en-ci",
-      "comment": null }
+      "collation_name": "en-ci", "comment": null }
   ],
   "primary_key": { "name": "ORDERS_PK", "columns": ["ID"], "rely": false },
   "unique_keys": [],
