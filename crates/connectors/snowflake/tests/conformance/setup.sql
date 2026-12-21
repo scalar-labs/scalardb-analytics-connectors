@@ -55,8 +55,7 @@ INSERT INTO ${schema}.VALUE_TYPES
          '9999-12-31 23:59:59.999999 +08:00'::TIMESTAMP_TZ(6), FALSE, 'b', NULL, NULL;
 
 -- Values that cannot be carried exactly: digits below a microsecond, and a
--- nanosecond timestamp outside 1677 to 2262. One row each, so that the
--- driver reports the overflow from the result's first record.
+-- nanosecond timestamp outside 1677 to 2262. One row each.
 CREATE TABLE ${schema}.FINE_TIMESTAMPS (ID NUMBER(38,0) NOT NULL, STAMP TIMESTAMP_NTZ);
 INSERT INTO ${schema}.FINE_TIMESTAMPS VALUES (1, '2020-01-01 00:00:00.000000001');
 CREATE TABLE ${schema}.FINE_TIMES (ID NUMBER(38,0) NOT NULL, MOMENT TIME);

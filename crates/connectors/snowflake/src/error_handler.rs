@@ -122,9 +122,12 @@ fn without_url_queries(message: &str) -> String {
 /// classes and the ADBC status.
 ///
 /// The driver reports a timestamp it cannot read with an ADBC status only
-/// when the value is in a result's first Arrow record; later in a result
-/// it arrives as text alone, which `connector-adbc` reports as
-/// `data-source` without consulting this table.
+/// when it converts the value before `ExecuteQuery` returns: in a result
+/// Snowflake sends as JSON rather than Arrow. An Arrow result's batches,
+/// the first included, are converted while the result stream is read, so
+/// the error arrives as text alone, which `connector-adbc` reports as
+/// `data-source` without consulting this table
+/// ([apache/arrow-adbc#4984](https://github.com/apache/arrow-adbc/issues/4984)).
 ///
 /// A missing table, schema, or database is `not found`, not `does not
 /// exist`, because Snowflake reports an object the role holds no privilege

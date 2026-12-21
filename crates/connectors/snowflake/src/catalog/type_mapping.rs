@@ -26,10 +26,11 @@ const TIME_PRECISIONS_READ_EXACTLY: [u8; 4] = [0, 3, 6, 9];
 /// so leaving precisions 7 to 9 unsupported would leave most Snowflake time
 /// and timestamp columns unreadable. A value with non-zero digits below a
 /// microsecond, and a timestamp of precision 7 to 9 outside the range the
-/// driver reads in nanoseconds, 1677 to 2262, therefore fail the read as
-/// `data` errors (`driver_output`, and the driver option
-/// `nanoseconds_error_on_overflow`), since truncating them would lose data
-/// without a trace.
+/// driver reads in nanoseconds, 1677 to 2262, therefore fail the read
+/// (`driver_output`, and the driver option `nanoseconds_error_on_overflow`),
+/// since truncating them would lose data without a trace. The first is a
+/// `data` error; the second reaches the connector only as text and is a
+/// `data-source` error, a known deviation.
 ///
 /// `VARIANT`, `OBJECT`, and `ARRAY` are left unmapped in this version, also
 /// as agreed with the owner: the driver returns them as pretty-printed JSON

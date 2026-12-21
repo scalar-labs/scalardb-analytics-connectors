@@ -248,17 +248,16 @@ naming it fails with the reason. To find such columns, see
 
 ### Values that are errors
 
-These values cannot be carried exactly, and a read that returns one fails
-with a `data` error:
+These values cannot be carried exactly, and a read that returns one fails:
 
 - a time or timestamp whose digits below a microsecond are not zero, which
-  a column of precision 7 to 9 can hold;
+  a column of precision 7 to 9 can hold, with a `data` error;
 - a timestamp of precision 7 to 9 outside 1677-09-21 to 2262-04-11, the
-  range the driver reads in nanoseconds.[^range]
+  range the driver reads in nanoseconds, with a `data-source` error.[^range]
 
-[^range]: The driver reports this with a status only when the value is in
-    the first batch of the result. Later in a result, the error reaches the
-    connector as text alone and fails the read with a `data-source` error.
+[^range]: The driver rejects this value while the result is read, and its
+    error reaches the connector as text alone, so the read fails with a
+    `data-source` error rather than a `data` error.
 
 ::: warning Whether such a query fails can depend on where its filter runs
 A read fails only when it returns one of these values. A filter that runs at

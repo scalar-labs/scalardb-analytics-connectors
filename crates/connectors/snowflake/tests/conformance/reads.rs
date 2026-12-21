@@ -46,7 +46,9 @@ pub fn read_cases(fixture: &SnowflakeFixture) -> Vec<ReadCase> {
     cases
 }
 
-/// Values the Analytics types cannot carry exactly fail the read as `data`.
+/// Values the Analytics types cannot carry exactly fail the read as `data`,
+/// except a timestamp outside the nanosecond range, which the driver rejects
+/// in the result stream: a known deviation.
 fn uncarried_cases(fixture: &SnowflakeFixture) -> Vec<ReadCase> {
     let case = |name, table: &str, column: Type| ReadCase {
         name,
@@ -71,11 +73,28 @@ fn uncarried_cases(fixture: &SnowflakeFixture) -> Vec<ReadCase> {
             "FINE_TIMES",
             time(true),
         ),
-        case(
-            "a nanosecond timestamp outside 1677 to 2262 is a data error",
-            "ANCIENT_TIMESTAMPS",
-            timestamp(true),
-        ),
+        ReadCase {
+            expected: ExpectedPlanning::Planned {
+                local_work: false,
+                result: Expected::KnownDeviation {
+                    contract: ReadResult::Error(ExpectedError {
+                        kind: ErrorKind::Data,
+                        retryable: false,
+                    }),
+                    observed: ReadResult::Error(ExpectedError {
+                        kind: ErrorKind::DataSource,
+                        retryable: false,
+                    }),
+                    reason: "the driver rejects the value while it converts a batch of the \
+                             result stream, so its error reaches the connector only as text",
+                },
+            },
+            ..case(
+                "a nanosecond timestamp outside 1677 to 2262 is a data error",
+                "ANCIENT_TIMESTAMPS",
+                timestamp(true),
+            )
+        },
     ]
 }
 

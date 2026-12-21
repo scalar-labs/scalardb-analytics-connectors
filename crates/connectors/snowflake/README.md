@@ -279,8 +279,9 @@ without a length when neither is reported.
 
 `NUMBER(p,0)` stays a decimal, so integer columns are `Decimal(38, 0)`. Every precision of `TIMESTAMP_*` maps, including the
 default, 9: a value whose digits below a microsecond are not zero cannot be
-carried exactly and is a `data` error, as is, at precision 7 to 9, a value
-outside the years 1677 to 2262 ([Coverage](#coverage)). This is decided:
+carried exactly and is a `data` error; at precision 7 to 9, a value
+outside the years 1677 to 2262 also fails the read, as a `data-source`
+error ([Coverage](#coverage)). This is decided:
 Analytics times and timestamps hold microseconds, and truncating the digits
 below a microsecond would lose data without a trace, while leaving
 precisions 7 to 9 unsupported would leave most Snowflake timestamp columns
@@ -329,14 +330,21 @@ that the mapping is not implemented: the driver reads Snowflake's value,
 scaled by 10^p, as the next smaller Arrow time unit, so `TIME(7)` values
 would arrive ten times too large.
 
-The values that cannot be carried exactly, and are `data` errors:
+The values that cannot be carried exactly, and fail the read:
 
-- a time or timestamp whose digits below a microsecond are not zero;
+- a time or timestamp whose digits below a microsecond are not zero, a
+  `data` error;
 - a timestamp of precision 7 to 9 outside 1677-09-21 to 2262-04-11, the
   range of Arrow nanoseconds, which the driver reports instead of
-  overflowing. The driver reports it with a status only when the value is in
-  the result's first Arrow record; later in a result its error arrives as
-  text alone, which is `data-source`.
+  overflowing. The contract makes it a `data` error, but it is a
+  `data-source` error: the driver rejects the value while it converts a
+  batch of the result stream, the first batch included, and the Rust ADBC
+  driver manager does not yet import an error's status from a result
+  stream ([apache/arrow-adbc#4984](https://github.com/apache/arrow-adbc/issues/4984)),
+  so only its text reaches the connector. The driver reports it with a
+  status only in a result Snowflake sends as JSON, which the connector's
+  reads do not request. The [conformance suite](#tests) checks this as a
+  known deviation and fails once the connector meets the contract.
 
 ## Pushdown
 
@@ -356,9 +364,10 @@ Binary values, times, `LIKE`, and `LIMIT` stay local.
 
 ## Known limitations
 
-The connector has not run against an account, so the conformance fixture
-states no deviation yet. To verify against an account, each checked by the
-suite where it can be:
+An account run found one deviation, the error kind of a timestamp outside
+the nanosecond range ([Coverage](#coverage)), which the conformance fixture
+states. To verify against an account, each checked by the suite where it
+can be:
 
 - the Arrow types the driver returns for each Snowflake type
   ([Coverage](#coverage)), and that it misreads `TIME(p)` at precisions that
