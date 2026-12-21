@@ -17,6 +17,11 @@ on:
   schedule:
     - cron: "0 7 * * 1"
   workflow_dispatch:
+  # Temporary, for the first run against the workspace before merge; remove
+  # before merging PR #33.
+  push:
+    branches:
+      - feat/databricks-connector
 
 permissions:
   contents: read
