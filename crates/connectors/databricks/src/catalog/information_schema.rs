@@ -840,6 +840,57 @@ mod tests {
         );
     }
 
+    /// A caller tells which reads see one snapshot by the table type and
+    /// format, so both reach the source metadata for every kind, and the
+    /// kind follows the type alone.
+    #[test]
+    fn the_table_type_and_format_reach_the_source_metadata_of_every_kind() {
+        let rows: [(&str, &str, &str, TableKind); 6] = [
+            ("delta", "MANAGED", "DELTA", TableKind::Table),
+            ("iceberg", "MANAGED", "ICEBERG", TableKind::Table),
+            ("clone", "MANAGED_SHALLOW_CLONE", "DELTA", TableKind::Table),
+            ("files", "EXTERNAL", "DELTA", TableKind::External),
+            (
+                "remote",
+                "FOREIGN",
+                "ICEBERG",
+                TableKind::Other("FOREIGN".to_owned()),
+            ),
+            (
+                "recent",
+                "VIEW",
+                "UNKNOWN_DATA_SOURCE_FORMAT",
+                TableKind::View,
+            ),
+        ];
+        let tables = RecordBatch::try_from_iter([
+            ("table_catalog", text_column(&[Some("main"); 6])),
+            ("table_schema", text_column(&[Some("sales"); 6])),
+            (
+                "table_name",
+                text_column(&rows.each_ref().map(|row| Some(row.0))),
+            ),
+            (
+                "table_type",
+                text_column(&rows.each_ref().map(|row| Some(row.1))),
+            ),
+            (
+                "data_source_format",
+                text_column(&rows.each_ref().map(|row| Some(row.2))),
+            ),
+            ("comment", text_column(&[None; 6])),
+        ])
+        .unwrap();
+        let read = source_metadata(&[tables], &[], &[]).unwrap();
+        for (name, table_type, format, kind) in rows {
+            let table = &read[&("main".to_owned(), "sales".to_owned(), name.to_owned())];
+            let document = serde_json::to_value(table).unwrap();
+            assert_eq!(document["table_type"], table_type, "{name}");
+            assert_eq!(document["data_source_format"], format, "{name}");
+            assert_eq!(table.to_table_metadata().kind(), &kind, "{name}");
+        }
+    }
+
     #[test]
     fn a_foreign_key_to_a_hidden_key_has_no_known_reference() {
         let keys = keys_batch(&[

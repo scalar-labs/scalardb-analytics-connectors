@@ -415,9 +415,17 @@ Releasing a read closes its operation with `CloseOperation`, as described
 above.
 
 The `hive_metastore` catalog is not read, because `information_schema` does
-not describe it. Reading a table is one `SELECT`, which reads one snapshot
-of a Delta or Iceberg table; views over several tables and foreign tables
-have no such guarantee.
+not describe it.
+
+Reading a table is one `SELECT`, which reads one version of a Delta or
+Iceberg table, so the connector claims
+[Consistency](../../../docs/connector-contract.md#consistency) for a table
+whose `table_type` is `MANAGED` or `MANAGED_SHALLOW_CLONE` and whose
+`data_source_format` is `DELTA` or `ICEBERG`: its read sees one snapshot.
+Both fields are in the source metadata, whose published schema states the
+same, so a caller can tell. It makes no claim for views, external tables,
+and foreign tables, which read other tables or systems, whatever their
+format, nor for materialized views and streaming tables.
 
 ## Compatibility
 

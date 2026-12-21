@@ -339,9 +339,12 @@ These come from the driver and are not yet handled by the connector:
   workspace answers `503` until it has started, is not verified. A `503`
   fails at once as a retryable `connection` error.
 
-Reading a table is one `SELECT`, which reads one snapshot of a Delta or
-Iceberg table. Views over several tables and foreign tables have no such
-guarantee.
+Reading a table is one `SELECT`. A read of a Delta or Iceberg table, one
+whose source metadata has the `table_type` `MANAGED` or
+`MANAGED_SHALLOW_CLONE` and the `data_source_format` `DELTA` or `ICEBERG`,
+sees one snapshot of the table. Nothing is claimed for views, external
+tables, and foreign tables, which read other tables or systems, nor for
+materialized views and streaming tables.
 
 ## Tested versions
 

@@ -17,6 +17,14 @@ use super::type_mapping::map_full_data_type;
 /// so the document holds every column. It leaves out what changes without a
 /// change of the table's definition, such as owners and creation and
 /// alteration times.
+///
+/// Consistency: a read of a table whose `table_type` is `MANAGED` or
+/// `MANAGED_SHALLOW_CLONE` and whose `data_source_format` is `DELTA` or
+/// `ICEBERG` reads one snapshot of it, since Databricks runs the read as one
+/// query, which reads one version of a Delta or Iceberg table. No other table
+/// is claimed to be read at one point in time: views, external tables, and
+/// foreign tables read other tables or systems, and neither materialized
+/// views nor streaming tables are claimed either.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DatabricksTable {
     /// `TABLE_CATALOG`, the Unity Catalog catalog.
@@ -25,10 +33,13 @@ pub struct DatabricksTable {
     pub schema: String,
     pub name: String,
     /// `TABLE_TYPE`, such as `MANAGED`, `EXTERNAL`, `VIEW`,
-    /// `MATERIALIZED_VIEW`, `STREAMING_TABLE`, or `FOREIGN`.
+    /// `MATERIALIZED_VIEW`, `STREAMING_TABLE`, or `FOREIGN`. With
+    /// `data_source_format`, it tells whether a read sees one snapshot.
     pub table_type: String,
     /// `DATA_SOURCE_FORMAT`, the storage format, such as `DELTA`, `ICEBERG`,
-    /// or `PARQUET`; every format is read through the SQL warehouse.
+    /// or `PARQUET`; every format is read through the SQL warehouse. A read
+    /// of a `MANAGED` or `MANAGED_SHALLOW_CLONE` table in `DELTA` or
+    /// `ICEBERG` reads one snapshot of it; no other table is claimed to.
     pub data_source_format: String,
     /// `COMMENT`.
     pub comment: Option<String>,
@@ -309,6 +320,35 @@ mod tests {
         let metadata = table.to_table_metadata();
         assert!(matches!(metadata.constraints(), Reported::Missing { .. }));
         assert!(!metadata.is_complete());
+    }
+
+    /// The published source metadata schema states, for the two fields a
+    /// caller tells it by, which tables a read sees one snapshot of.
+    #[test]
+    fn the_source_metadata_schema_states_which_tables_are_read_at_one_snapshot() {
+        let schema = connector_sdk::runtime::BuiltInConnector::of::<crate::DatabricksConnector>()
+            .source_metadata_schema;
+        let schema = schema.as_value();
+        let description = |path: &str| {
+            schema
+                .pointer(path)
+                .and_then(|value| value.as_str())
+                .unwrap_or_else(|| panic!("{path} is described"))
+                .to_owned()
+        };
+        for path in ["/description", "/properties/data_source_format/description"] {
+            let description = description(path);
+            for stated in [
+                "MANAGED",
+                "MANAGED_SHALLOW_CLONE",
+                "DELTA",
+                "ICEBERG",
+                "snapshot",
+            ] {
+                assert!(description.contains(stated), "{path}: {description}");
+            }
+        }
+        assert!(description("/properties/table_type/description").contains("snapshot"));
     }
 
     #[test]
