@@ -138,8 +138,8 @@ impl Account {
     /// directory, with the driver's own option names.
     ///
     /// It reaches Snowflake through the same proxy as the connector, so a
-    /// broken connection breaks it too; gosnowflake retries a request whose
-    /// connection broke.
+    /// broken connection breaks it too, and its requests fail while the
+    /// network stays down ([`crate::proxy`]); the fixture makes none then.
     fn connect(&self) -> ManagedConnection {
         let directory = PathBuf::from(
             std::env::var_os("ADBC_DRIVER_DIRECTORY")

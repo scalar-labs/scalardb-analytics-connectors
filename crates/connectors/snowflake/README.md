@@ -392,6 +392,9 @@ can be:
 - the error numbers the error table reads, below;
 - the cancellation described below, including that dropping the read's
   stream stops its downloads;
+- that a read whose connection breaks fails as `connection` and leaves the
+  session unusable when the network stays down for longer than the driver's
+  retries, described below;
 - whether an `INFORMATION_SCHEMA` query of a large database fails with
   `Information schema query returned too much data`: the lists filter by
   schema only when the request names schemas.
@@ -429,6 +432,28 @@ then finds no query running succeeds. A pull already waiting for a result
 download completes that batch first; releasing the read stops the downloads
 still in flight. `ABORT_DETACHED_QUERY` stops a query whose client
 disappeared.
+
+A connection that breaks does not by itself fail a read: gosnowflake sends
+a request whose connection failed again, up to 7 times over at most about
+92 seconds, with the same request ID, so Snowflake resumes it and the query
+keeps running. A read fails, as a retryable `connection` error that makes
+the session unusable, only when the network stays down for longer than
+that. An account run whose fixture broke the connections only once found
+the read of its ten-minute waiting query ending normally after ten minutes,
+so the fixture now keeps the network down for two minutes
+([Tests](#tests)); that the read then fails as described is to verify.
+
+The suite's stop cases interrupt a read 0.5 to 1 second after its first
+pull begins, whether or not its statement has reached Snowflake by then,
+so a passing case does not show that the connector stops a statement
+already running at Snowflake. The suite is to interrupt a read only once
+the fixture sees its statement running at the source
+([#105](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/105)),
+which closes this gap; until then it stays. Likewise,
+Snowflake returns the long read's first batch only once its query has
+ended, so releasing that read finds no query running at Snowflake, and the
+suite's check that releasing a stream partway stops the source query passes
+without showing that it would.
 
 The library's connection timeout limits logging in, through the driver's
 login timeout, but not a server that accepts the connection and never
@@ -524,7 +549,10 @@ ten minutes, and its long read a view of fifty million generated rows,
 whose first batch arrives only once the query has finished. It breaks
 connections with a local HTTPS CONNECT proxy that `HTTPS_PROXY` names:
 gosnowflake checks Snowflake's certificate against its host name, so a
-proxy cannot stand in for the host. The Go runtime reads the environment
+proxy cannot stand in for the host. The proxy then closes every new
+connection for two minutes, longer than gosnowflake's retries of a failed
+request take, and the fixture waits for that to end before it drops its
+objects. The Go runtime reads the environment
 when the driver loads, so the test runs the suite in a child process with
 `HTTPS_PROXY` and `SNOWFLAKE_DISABLE_PLATFORM_DETECTION` set. One credential
 cannot show permission denied, so that error is not covered.

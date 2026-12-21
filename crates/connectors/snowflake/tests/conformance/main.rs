@@ -175,8 +175,9 @@ impl SnowflakeFixture {
     }
 
     /// Drops the fixture's objects: its database if it created it, or else
-    /// its schemas.
+    /// its schemas, once the network the proxy broke is back.
     fn drop_objects(&self) {
+        self.proxy.await_network();
         if self.account.creates_database {
             let _ = self.account.try_sql(&format!(
                 "DROP DATABASE IF EXISTS \"{}\" CASCADE",
@@ -298,6 +299,8 @@ impl Fixture for SnowflakeFixture {
         Vec::new()
     }
 
+    /// Breaks the connections and keeps the network down for longer than
+    /// gosnowflake's retries ([`proxy`]).
     fn break_connections(&self) {
         self.proxy.break_connections();
     }
