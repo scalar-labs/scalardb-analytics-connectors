@@ -34,6 +34,11 @@ final class BaseColumn {
     this.sparkType = SparkTypes.of(type);
   }
 
+  /** The same column under another name, as a plan's root may name it. */
+  BaseColumn named(String name) {
+    return name.equals(this.name) ? this : new BaseColumn(name, position, type, nullable);
+  }
+
   /** The base schema of a table, in ordinal order. */
   static List<BaseColumn> of(TableMetadata metadata) {
     List<BaseColumn> columns = new ArrayList<>();

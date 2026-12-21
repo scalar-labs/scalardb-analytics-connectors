@@ -41,6 +41,12 @@ public final class MetadataValues {
         name, ordinal, true, new Reported.NotOffered<>(), new ColumnType.Mapped(name, type));
   }
 
+  /** A column of a mapped type that may or may not hold nulls. */
+  public static Column column(String name, int ordinal, AnalyticsType type, boolean nullable) {
+    return new Column(
+        name, ordinal, nullable, new Reported.NotOffered<>(), new ColumnType.Mapped(name, type));
+  }
+
   /** A complete table of the test Connector with these columns. */
   public static TableRecord.Read table(List<String> names, Column... columns) {
     return new TableRecord.Read(

@@ -27,9 +27,9 @@ import org.apache.spark.sql.vectorized.ColumnarBatch;
 
 /**
  * Reads one remote execution in a Spark task: it opens the Data Source with the catalog's settings,
- * opens a session, restores the remote execution, starts the read into an Arrow C stream, and
- * returns its batches as Spark columns ("Reading" and "Execution in another process" in the adapter
- * conventions).
+ * opens a session, restores the remote execution, starts the read into an Arrow C stream, runs the
+ * local plan, if any, over its batches, and returns them as Spark columns ("Reading", "Applying a
+ * planned result", and "Execution in another process" in the adapter conventions).
  *
  * <p>Everything is opened per task and closed by {@link #close()}, which Spark calls when the task
  * ends, however it ends. Only the task's thread uses the session, the stream, and the batches; a
@@ -52,6 +52,9 @@ final class ConnectorPartitionReader implements PartitionReader<ColumnarBatch> {
 
   /** The reader's root, into which it loads each batch. */
   private final VectorSchemaRoot root;
+
+  /** The local plan over the stream's columns. */
+  private final LocalProgram.Bound program;
 
   private final ColumnarBatch batch;
   private final ScheduledFuture<?> monitor;
@@ -101,14 +104,13 @@ final class ConnectorPartitionReader implements PartitionReader<ColumnarBatch> {
       }
       root = reader.getVectorSchemaRoot();
       check(root.getSchema().getFields());
-      ColumnVector[] columns = new ColumnVector[factory.readSchema.size()];
-      for (int i = 0; i < columns.length; i++) {
-        columns[i] =
-            ArrowColumns.of(
-                root.getVector(factory.streamColumnOfRead[i]),
-                factory.readSchema.fields()[i].dataType());
+      // Only the columns the local plan reads need a Spark type.
+      ColumnVector[] stream = new ColumnVector[factory.streamColumns.size()];
+      for (int column : factory.program.columns()) {
+        stream[column] = ArrowColumns.of(root.getVector(column), factory.streamTypes.get(column));
       }
-      batch = new ColumnarBatch(columns);
+      program = factory.program.bind(stream);
+      batch = new ColumnarBatch(program.outputs);
       TaskContext task = TaskContext.get();
       monitor =
           task == null
@@ -185,7 +187,8 @@ final class ConnectorPartitionReader implements PartitionReader<ColumnarBatch> {
   }
 
   /**
-   * Pulls the next batch. The first pull sends the query, and starts the read's timeout.
+   * Pulls the next batch with a row the local plan keeps. The first pull sends the query, and
+   * starts the read's timeout.
    *
    * @throws SparkConnectorException if the read failed, with the library's error as its cause
    */
@@ -194,20 +197,26 @@ final class ConnectorPartitionReader implements PartitionReader<ColumnarBatch> {
     if (closed) {
       return false;
     }
-    boolean loaded;
-    try {
-      loaded = reader.loadNextBatch();
-    } catch (IOException e) {
-      Optional<ConnectorException> error = operation.error();
-      if (error.isPresent()) {
-        throw SparkConnectorException.of(action(), error.get());
+    while (true) {
+      boolean loaded;
+      try {
+        loaded = reader.loadNextBatch();
+      } catch (IOException e) {
+        Optional<ConnectorException> error = operation.error();
+        if (error.isPresent()) {
+          throw SparkConnectorException.of(action(), error.get());
+        }
+        throw new SparkConnectorException("ScalarDB Analytics could not " + action(), e);
       }
-      throw new SparkConnectorException("ScalarDB Analytics could not " + action(), e);
+      if (!loaded) {
+        return false;
+      }
+      int rows = program.select(root.getRowCount());
+      if (rows > 0) {
+        batch.setNumRows(rows);
+        return true;
+      }
     }
-    if (loaded) {
-      batch.setNumRows(root.getRowCount());
-    }
-    return loaded;
   }
 
   /** The current batch, valid until the next call of {@link #next()}. */

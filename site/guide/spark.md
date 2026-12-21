@@ -413,42 +413,72 @@ first 256 that can be offered are.
 The columns offered are the ones the query needs. A query that needs none,
 such as `SELECT count(*)`, reads one column.
 
-### When the connector cannot take the whole request
+### When part of the request stays in Spark
 
-This version of the adapter uses only a connector's answer that runs the
-whole request at the source. When the connector would leave part of it to
-the engine, or cannot plan it, the adapter offers less, in this order, and
-uses the first answer that runs at the source:
+The connector may run only part of a request at the source and leave the
+rest, a filter or a choice of columns, to the engine. The adapter then runs
+that rest in the executor's read, over the rows the source sends, before
+Spark sees them. The source is read once. This includes the fully local
+case, where the source sends the table's rows and the whole filter and column
+choice run in the read.
+
+The read runs these parts of what the connector leaves, each with the meaning
+of its [Analytics type](./analytics-types.md#comparison-rules):
+
+| Part | In the read |
+| --- | --- |
+| A column or a constant | A column that has a Spark type, or a constant of the type it is compared with |
+| `=`, `<>`, `<`, `<=`, `>`, `>=` | The comparisons the type mapping offers for the type ([Type mapping](#type-mapping)); null when a side is null |
+| `IS NULL`, `IS NOT NULL` | On a column of any type |
+| `AND`, `OR`, `NOT` | With SQL's three-valued logic: `false AND null` is false, `true OR null` is true, and `NOT null` is null |
+
+Each comparison compares as its Analytics type does, over the Spark values:
+-0 equals +0, NaN equals NaN and orders after every other number, text by its
+UTF-8 bytes, binary by unsigned bytes, Time by its fixed-width text, and
+unsigned integers in their wider Spark type.
+
+### When the adapter cannot use the connector's answer
+
+The adapter does not use an answer that leaves anything else to the engine,
+such as a function or a cast, or that it cannot otherwise run in the read.
+It then offers less:
 
 1. The needed columns of the rows that satisfy every offered filter.
 2. The needed columns of every row, when the query has filters.
-3. Every column of every row. Spark keeps the needed columns.
 
-Each of these gives the query's rows, because Spark applies every filter; a
-later one only reads more from the source. When the connector takes none of
-them, the query fails with `SparkConnectorException`
-(`could not plan a complete read`). A planning error, such as `connection`,
-fails the query with its kind.
+Either gives the query's rows, because Spark applies every filter again; the
+second only reads more from the source. When neither request gets an answer
+the adapter can use, the query fails with `SparkConnectorException`
+(`could not plan a read`). A planning error, such as `connection`, fails the
+query with its kind.
 
 ::: tip A filter that cannot run whole at the source
-When a connector can run only part of a query's filter at the source, it
-leaves the rest to the engine, and the adapter falls back to reading every
-row. On PostgreSQL, one condition that cannot run there is enough; on
-Salesforce and DynamoDB, any condition beyond the ones they run at the source
+When a connector runs only part of a query's filter at the source, the rest
+runs in the read, and the source sends every row that its part of the filter
+keeps. On PostgreSQL, one condition that cannot run there keeps the whole
+filter in the read, so the source sends every row of the table
 ([How much of a filter moves](./pushdown.md#how-much-of-a-filter-moves)).
 :::
 
 ### Seeing what ran at the source
 
 The scan's description, which `EXPLAIN` and Spark's UI show, names the
-filters of the request the adapter used and the columns it reads:
+filters offered in the request the adapter used, the columns the source
+reads, and the operators that run in the read, outermost first:
 
 ```text
-ScalarDBAnalyticsScan pg.public.orders PushedPredicates: [amount > 100, status = 'open'], ReadColumns: [id, amount, status]
+ScalarDBAnalyticsScan pg.public.orders PushedPredicates: [amount > 100, status = 'open'], ReadColumns: [id, amount, status], LocalPlan: []
 ```
 
-`WholeTable` at the end marks the third request. When an earlier request was
-not used, the driver log says which request was used, at INFO.
+| `LocalPlan` | Meaning |
+| --- | --- |
+| `[]` | Every offered filter and the column choice run at the source |
+| `[Project]` | The filters run at the source, and the column choice in the read |
+| `[Filter]` or `[Project, Filter]` | Part or all of the filter runs in the read |
+
+`PushedPredicates` lists the filters offered, not only the ones that run at
+the source. When the adapter used the second request, it is empty, and the
+driver log says so at INFO.
 
 ## What fails
 

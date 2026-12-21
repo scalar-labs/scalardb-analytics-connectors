@@ -241,9 +241,9 @@ class CatalogTablesTest {
             SparkConnectorException.class,
             () -> spark.session.sql("SELECT id FROM cat.test.public.orders WHERE id > 1").collect());
     assertEquals(
-        "ScalarDB Analytics could not plan a complete read of cat.test.public.orders in catalog"
-            + " cat: the Connector left part of every request to a local plan or could not plan"
-            + " it, and the Spark adapter does not run local plans yet",
+        "ScalarDB Analytics could not plan a read of cat.test.public.orders in catalog cat: the"
+            + " Connector did not plan any request, or planned only results whose local plan the"
+            + " Spark adapter cannot run",
         refused.getMessage());
   }
 

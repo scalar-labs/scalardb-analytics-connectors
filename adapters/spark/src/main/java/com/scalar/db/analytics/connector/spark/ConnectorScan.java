@@ -19,22 +19,23 @@ import org.slf4j.LoggerFactory;
 /**
  * The scan of one table: one complete request of its read, which it plans on the driver when Spark
  * first needs its batch or its description, and the read of the adopted result on an executor
- * ("Planning" and "Execution in another process" in the adapter conventions).
+ * ("Planning", "Applying a planned result", and "Execution in another process" in the adapter
+ * conventions).
  *
- * <p>Running a planned result's local plan is not supported yet, so only a result without one, a
- * complete pushdown, is adopted. Every filter is also applied by Spark, so the scan offers less
- * until a request is complete, in order:
+ * <p>A planned result is adopted when the adapter can install it: complete, or with a local plan
+ * the adapter lowers ({@link LocalPlans}), which the reader then runs over the remote output. A
+ * result it cannot install is rejected whole and changes nothing. Every filter is also applied by
+ * Spark, so the scan is correct whichever filters the adopted request has, and it tries, in order:
  *
  * <ol>
  *   <li>the needed columns of the rows satisfying every translated filter;
- *   <li>the needed columns of every row, when there are filters;
- *   <li>the whole table, of whose columns Spark gets the needed ones.
+ *   <li>the needed columns of every row, when there are filters.
  * </ol>
  *
- * <p>If none is complete, the scan fails rather than reading anything else. The adopted result is
- * kept as its encoded remote execution, which executors restore, and nothing native, so that a scan
- * Spark drops holds nothing to release. The read is one partition: a remote execution is one query
- * with one stream.
+ * <p>If neither is adopted, the scan fails rather than reading anything else. The adopted result is
+ * kept as its encoded remote execution, which executors restore, and its local program, and
+ * nothing native, so that a scan Spark drops holds nothing to release. The read is one partition:
+ * a remote execution is one query with one stream.
  */
 final class ConnectorScan implements Scan, Batch {
   private static final Logger logger = LoggerFactory.getLogger(ConnectorScan.class);
@@ -47,11 +48,17 @@ final class ConnectorScan implements Scan, Batch {
   private final List<Expression> conditions;
   private final List<Predicate> offered;
 
+  /** The base schema's columns of the read schema's columns, in its order. */
+  private final List<BaseColumn> requested = new ArrayList<>();
+
   /** The base schema's positions of the read schema's columns. */
   private final int[] projection;
 
   /** The adopted request, once planned. */
   private Adopted adopted;
+
+  /** The number of requests planned. */
+  private int requests;
 
   /**
    * @param required the columns Spark needs, with their whole types
@@ -84,34 +91,30 @@ final class ConnectorScan implements Scan, Batch {
     this.projection = new int[readSchema.size()];
     for (int i = 0; i < projection.length; i++) {
       String name = readSchema.fields()[i].name();
-      projection[i] =
-          columns.stream().filter(column -> column.name.equals(name)).findFirst().get().position;
+      BaseColumn column =
+          columns.stream().filter(c -> c.name.equals(name)).findFirst().orElseThrow();
+      requested.add(column);
+      projection[i] = column.position;
     }
   }
 
-  /** A complete pushdown: its encoded remote execution and its stream's columns. */
+  /** An installed result: its encoded remote execution and what the reader does with it. */
   private static final class Adopted {
     final byte[] remoteExecution;
-    final List<BaseColumn> stream;
+    final LocalPlans.Applied applied;
     final List<Predicate> pushed;
-    final boolean wholeTable;
 
-    Adopted(
-        byte[] remoteExecution,
-        List<BaseColumn> stream,
-        List<Predicate> pushed,
-        boolean wholeTable) {
+    Adopted(byte[] remoteExecution, LocalPlans.Applied applied, List<Predicate> pushed) {
       this.remoteExecution = remoteExecution;
-      this.stream = stream;
+      this.applied = applied;
       this.pushed = pushed;
-      this.wholeTable = wholeTable;
     }
   }
 
   /**
-   * Plans the requests in order until one is complete, once.
+   * Plans the requests in order until a result is adopted, once.
    *
-   * @throws SparkConnectorException if planning fails, or no request is complete
+   * @throws SparkConnectorException if planning fails, or no result is adopted
    */
   private synchronized Adopted adopted() {
     if (adopted != null) {
@@ -121,68 +124,80 @@ final class ConnectorScan implements Scan, Batch {
       throw new SparkConnectorException(
           "ScalarDB Analytics cannot read " + table + ": it has no column with a Spark type");
     }
-    List<int[]> projections = new ArrayList<>();
-    List<List<Expression>> conditionLists = new ArrayList<>();
-    projections.add(projection);
-    conditionLists.add(conditions);
+    List<List<Expression>> requestConditions = new ArrayList<>();
+    requestConditions.add(conditions);
     if (!conditions.isEmpty()) {
-      projections.add(projection);
-      conditionLists.add(List.of());
+      requestConditions.add(List.of());
     }
-    projections.add(null);
-    conditionLists.add(List.of());
-
-    for (int attempt = 0; attempt < projections.size(); attempt++) {
-      int[] columnsRead = projections.get(attempt);
-      byte[] offeredPlan =
-          OfferedPlans.plan(binding, base, columnsRead, conditionLists.get(attempt)).toByteArray();
-      byte[] remoteExecution = adoptIfComplete(catalog.planPushdown(table, offeredPlan));
-      if (remoteExecution != null) {
-        List<BaseColumn> stream = new ArrayList<>();
-        if (columnsRead == null) {
-          stream.addAll(base);
-        } else {
-          for (int position : columnsRead) {
-            stream.add(base.get(position));
-          }
-        }
+    for (int attempt = 0; attempt < requestConditions.size(); attempt++) {
+      List<Expression> attempted = requestConditions.get(attempt);
+      byte[] offeredPlan = OfferedPlans.plan(binding, base, projection, attempted).toByteArray();
+      requests++;
+      Adopted result =
+          adoptIfInstallable(
+              catalog.planPushdown(table, offeredPlan),
+              attempt + 1,
+              attempted.isEmpty() ? List.of() : offered);
+      if (result != null) {
         if (attempt > 0) {
           logger.info(
-              "The Connector planned only request {} of a read of {}: {}",
+              "The Spark adapter adopted request {} of a read of {}: without its filters",
               attempt + 1,
-              table,
-              columnsRead == null ? "the whole table" : "without its filters");
+              table);
         }
-        adopted =
-            new Adopted(
-                remoteExecution, stream, attempt == 0 ? offered : List.of(), columnsRead == null);
+        adopted = result;
         return adopted;
       }
     }
     throw new SparkConnectorException(
-        "ScalarDB Analytics could not plan a complete read of "
+        "ScalarDB Analytics could not plan a read of "
             + table
             + " in catalog "
             + catalog.name()
-            + ": the Connector left part of every request to a local plan or could not plan it,"
-            + " and the Spark adapter does not run local plans yet");
+            + ": the Connector did not plan any request, or planned only results whose local"
+            + " plan the Spark adapter cannot run");
   }
 
   /**
-   * Returns the encoded remote execution of a complete pushdown, or null for any other result,
-   * whose remote execution is closed.
+   * Returns the adopted state of a result the adapter can install, or null for any other result.
+   * The result's remote execution is closed either way: an adopted one is kept encoded.
    */
-  private byte[] adoptIfComplete(PushdownResult result) {
+  private Adopted adoptIfInstallable(PushdownResult result, int request, List<Predicate> pushed) {
     if (result.kind() != PushdownResult.Kind.PLANNED) {
+      // The reason may hold the Data Source's text, so it stays out of the log.
+      logger.debug("The Connector did not plan request {} of a read of {}", request, table);
       return null;
     }
     PushdownResult.Planned planned = (PushdownResult.Planned) result;
     try (RemoteExecution remoteExecution = planned.remoteExecution()) {
-      return planned.localPlan().isPresent() ? null : remoteExecution.encode();
+      LocalPlans.Applied applied;
+      try {
+        applied =
+            LocalPlans.apply(
+                planned.remotePlan(), planned.localPlan(), binding, base, requested);
+      } catch (LocalPlans.Rejected e) {
+        logger.info(
+            "The Spark adapter rejected the planned result of request {} of a read of {}: {}",
+            request,
+            table,
+            e.getMessage());
+        return null;
+      } catch (IllegalStateException e) {
+        throw new SparkConnectorException(
+            "ScalarDB Analytics could not plan a read of " + table + " in catalog "
+                + catalog.name(),
+            e);
+      }
+      return new Adopted(remoteExecution.encode(), applied, pushed);
     } catch (ConnectorException e) {
       throw SparkConnectorException.of(
           "encode the planned read of " + table + " in catalog " + catalog.name(), e);
     }
+  }
+
+  /** The number of requests the scan planned: 0 before it plans. */
+  synchronized int requests() {
+    return requests;
   }
 
   @Override
@@ -191,8 +206,9 @@ final class ConnectorScan implements Scan, Batch {
   }
 
   /**
-   * Names the table, the columns the adopted request reads, and the predicates it applies, as Spark
-   * shows them in plans and its UI; never a connection option. It plans the scan.
+   * Names the table, the predicates of the adopted request, the columns its remote plan reads, and
+   * the operators of its local plan, as Spark shows them in plans and its UI; never a connection
+   * option. It plans the scan.
    */
   @Override
   public String description() {
@@ -202,9 +218,12 @@ final class ConnectorScan implements Scan, Batch {
         + " PushedPredicates: ["
         + adopted.pushed.stream().map(Predicate::toString).collect(Collectors.joining(", "))
         + "], ReadColumns: ["
-        + adopted.stream.stream().map(column -> column.name).collect(Collectors.joining(", "))
-        + "]"
-        + (adopted.wholeTable ? ", WholeTable" : "");
+        + adopted.applied.remote.stream()
+            .map(column -> column.name)
+            .collect(Collectors.joining(", "))
+        + "], LocalPlan: ["
+        + String.join(", ", adopted.applied.localOperators)
+        + "]";
   }
 
   /** The description once the scan is planned; it never plans. */
@@ -227,8 +246,14 @@ final class ConnectorScan implements Scan, Batch {
 
   @Override
   public PartitionReaderFactory createReaderFactory() {
+    Adopted adopted = adopted();
     return new ConnectorReaderFactory(
-        catalog.name(), table, catalog.configuration(), adopted().stream, readSchema);
+        catalog.name(),
+        table,
+        catalog.configuration(),
+        adopted.applied.remote,
+        readSchema,
+        adopted.applied.program);
   }
 
   /** The partition of a read: the encoded remote execution, which holds no credentials. */

@@ -41,9 +41,9 @@ import org.junit.jupiter.api.io.TempDir;
  * Reads of the test Connector's table {@code values}, which has a column of every Analytics type
  * and returns a row of values and a row of nulls, through the catalog, in a JVM of its own.
  *
- * <p>The test Connector plans only a read of the whole table remotely, so these reads show the
- * fallback: any filter or projection comes back in a local plan, which the adapter does not run
- * yet, and the adopted request reads the whole table, which Spark filters and projects.
+ * <p>The test Connector plans only a read of the whole table remotely, so any filter or projection
+ * comes back in a local plan, which the adapter runs over the remote rows; Spark then applies its
+ * filters again.
  */
 class ReadValuesTest {
   @TempDir static Path directory;
@@ -136,7 +136,7 @@ class ReadValuesTest {
   }
 
   @Test
-  void aProjectionReadsTheWholeTableAndSparkProjects() {
+  void aProjectionIsRunByTheAdapterOverTheWholeTable() {
     Dataset<Row> query = spark.session.sql("SELECT txt, i32 FROM cat.test.public.values");
     assertEquals(
         List.of("text|42", "null|null"),
@@ -144,7 +144,7 @@ class ReadValuesTest {
     String plan = scan(query);
     assertTrue(
         plan.contains("ScalarDBAnalyticsScan cat.test.public.values PushedPredicates: []"), plan);
-    assertTrue(plan.contains("WholeTable"), plan);
+    assertTrue(plan.contains("LocalPlan: [Project]"), plan);
   }
 
   @Test
@@ -268,11 +268,12 @@ class ReadValuesTest {
             new org.apache.spark.sql.types.StructField[] {table.apply("txt"), table.apply("st")}),
         scan.readSchema());
     assertEquals("ScalarDBAnalyticsScan cat.test.public.values (not planned)", scan.toString());
-    // The test Connector leaves the filter to a local plan, so the scan reads the whole table.
+    // The test Connector reads the whole table and leaves the filter and the projection to a local
+    // plan, which the adapter runs.
     assertEquals(
-        "ScalarDBAnalyticsScan cat.test.public.values PushedPredicates: [], ReadColumns: [b, i8,"
-            + " i16, i32, i64, u8, u16, u32, u64, f32, f64, d32, dec, d128, neg, txt, blb, d, t,"
-            + " ts, tstz, dur, iv, u, j, y, tz, e, arr, m, st], WholeTable",
+        "ScalarDBAnalyticsScan cat.test.public.values PushedPredicates: [i32 > 1], ReadColumns: [b,"
+            + " i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, d32, dec, d128, neg, txt, blb, d, t,"
+            + " ts, tstz, dur, iv, u, j, y, tz, e, arr, m, st], LocalPlan: [Project, Filter]",
         scan.description());
     assertEquals(scan.description(), scan.toString());
     assertEquals(1, scan.toBatch().planInputPartitions().length);
