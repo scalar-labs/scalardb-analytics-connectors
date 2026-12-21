@@ -45,6 +45,12 @@ function is not offered, and stays in DuckDB.
 
 ### The two requests
 
+::: info In Spark
+The requests below, and what `EXPLAIN` shows of them, are the DuckDB
+extension's. The Spark adapter offers a scan's work in its own way
+([Spark pushdown](./spark.md#pushdown)).
+:::
+
 The DuckDB extension offers a scan's work to the connector in at most two
 requests, in this order:
 

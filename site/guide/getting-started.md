@@ -132,6 +132,7 @@ for the [Semantic Catalog](./glossary.md#semantic-catalog-component).
 | To | Read |
 | --- | --- |
 | Keep credentials out of statements, attach several Data Sources from a file, and set request timeouts | [Using with DuckDB](./duckdb.md) |
+| Query Data Sources from Spark | [Using with Spark](./spark.md) |
 | Look up a connector's connection options, type mapping, and pushdown | [Connectors](../connectors.md) |
 | Learn how types and comparisons stay the same across sources | [Analytics types](./analytics-types.md) |
 | Learn what each source declares about its tables | [Source metadata](./source-metadata.md) |

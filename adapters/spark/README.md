@@ -5,10 +5,13 @@ The Query Engine Adapter for Apache Spark, in Java, on top of the
 4.0 and 4.1, for Java 17, the oldest Java that Spark 4 runs on. Spark 4 is
 published for Scala 2.13 only, and the adapter's public API has no Scala types.
 
-So far the module loads and initializes the connector library in a Spark
-driver or executor, and provides a read-only catalog of a Data Source's
-namespaces, tables, and schemas. Pushdown and reads follow in the sub-issues
-of [#18](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/18).
+The module loads and initializes the connector library in a Spark driver or
+executor, provides a read-only catalog of a Data Source's namespaces, tables,
+and schemas, and reads tables with complete pushdown: a read with filters and
+projection on one table is one request to the Connector, planned on the driver
+and read on an executor through the Arrow C Data Interface. Partial pushdown,
+which runs part of a request in Spark, follows in
+[#67](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/67).
 
 ## Library initialization
 
@@ -105,6 +108,7 @@ first uses it:
 | `option.<name>` | The connection option `<name>`, passed to the Connector as it is | The Connector's default, if it has one |
 | `connectionTimeout` | The limit on connecting while the Data Source and its sessions open, which cannot be cancelled | `30s` |
 | `metadataTimeout` | The limit on each namespace list, table list, and table metadata request | `60s` |
+| `readTimeout` | The limit on each read, from its first pull until its stream ends ([Reads](#reads)) | `24h` |
 
 - The catalog's own keys match in any case. An option's name is passed as
   spelled, since the Connector names its options.
@@ -120,7 +124,23 @@ first uses it:
 
 Connection option values may be credentials. The catalog writes none to an
 error message, log line, `toString`, table property, or plan, and the binding
-erases the copies it passes to the library. Spark itself shows its
+erases the copies it passes to the library.
+
+Reads send the options from the driver to the executors, which open the Data
+Source with them ([Reads](#reads)): the Spark configuration of an executor may
+not hold them, as when an application takes them from the Physical Catalog.
+They travel inside each task, which Spark serializes and may keep in its
+block manager on local disk. Enable Spark's RPC encryption so that they never
+cross the network in clear, and encryption of local disk I/O for the blocks:
+
+```properties
+spark.authenticate             = true
+spark.network.crypto.enabled   = true
+spark.io.encryption.enabled    = true
+```
+
+Without these, anyone who can read the network between the driver and the
+executors, or the executors' local directories, can read the credentials. Spark itself shows its
 configuration in the Environment tab of its UI, in event logs, and in the
 output of `SET`, with the values redacted whose keys match
 `spark.redaction.regex`. Its default on Spark 4.0 and 4.1,
@@ -182,14 +202,11 @@ only for it and fails for the other two, as the DuckDB adapter does. The
 reasons the Connector gives for those states may carry Data Source text, so
 messages leave them out.
 
-Tables cannot be read yet: a table has no capabilities, so Spark refuses a
-query that scans it while analyzing it (`UNSUPPORTED_FEATURE.TABLE_OPERATION`).
-`DESCRIBE`, `SHOW TABLES`, `SHOW COLUMNS`, and `SHOW TBLPROPERTIES` work.
-
-Writes and DDL fail: the catalog throws `UnsupportedOperationException` for
-creating, altering, dropping, purging, or renaming tables and for creating,
-altering, or dropping namespaces, and Spark refuses writes to a table without
-capabilities.
+A table supports batch reads only ([Reads](#reads)). Writes and DDL fail: the
+catalog throws `UnsupportedOperationException` for creating, altering,
+dropping, purging, or renaming tables and for creating, altering, or dropping
+namespaces, and Spark refuses writes and streaming reads of a table that can
+only be read in batches.
 
 ### Errors
 
@@ -230,48 +247,181 @@ the catalog methods declare only its `NoSuch*` subclasses.
   does not stop a request already sent to the Data Source; it ends when the
   source answers or its timeout passes.
 
+## Reads
+
+A query reads a table of the catalog as any Spark table:
+
+```sql
+SELECT id, amount FROM pg.public.orders WHERE amount > 100 AND status = 'open';
+```
+
+### Planning on the driver
+
+Spark pushes the query's filters on the table and the columns it needs into
+the scan (`SupportsPushDownV2Filters`, `SupportsPushDownRequiredColumns`). The
+adapter builds one offered plan of the scan, `RelRoot → ProjectRel → FilterRel
+→ ReadRel` over the table's base schema, with the table's names copied from its
+table metadata
+([Building offered plans](../../docs/adapter-implementation.md#building-offered-plans)),
+and plans it on a session of the catalog's pool when Spark first needs the
+scan's partitions or its description, once per scan. Spark also builds scans
+it never reads, such as for `DESCRIBE TABLE EXTENDED`, which asks a scan for
+statistics; those are not planned.
+
+- **Filters.** Each filter Spark pushes is translated whole or not at all, and
+  every filter is also returned to Spark, which applies it again after the
+  scan. A filter is translated when Substrait's comparison functions express
+  its meaning:
+
+  | Spark predicate | Offered as |
+  | --- | --- |
+  | `=`, `<>`, `<`, `<=`, `>`, `>=` | `equal`, `not_equal`, `lt`, `lte`, `gt`, `gte` of a column and a literal of the column's Spark type, or of two columns of one Analytics type, where the type offers the comparison ([Type mapping](#type-mapping)) |
+  | `<=>` | `is_null` for a null literal; `is_not_null` and `equal` for another literal, so that the condition is never null |
+  | `IN` | `or` of `equal`; not offered with a null among the values |
+  | `IS NULL`, `IS NOT NULL` | `is_null`, `is_not_null`, of a column of any type |
+  | `AND`, `OR`, `NOT` | `and`, `or`, `not`, when every part is offered |
+
+  Not offered, and so applied by Spark only: comparisons with a null literal,
+  casts, functions, `LIKE` and other string predicates, fields inside a
+  struct, and literals a type does not hold, such as a negative number for an
+  unsigned column. A column Spark compares with a literal of another type is
+  compared through a cast, which is not offered.
+
+  Long `IN` lists and many filters are offered as balanced trees of `or` and
+  `and`, because the library decodes an offered plan with protobuf's nesting
+  limit. A filter whose calls nest more than 16 deep, such as an `IN` list of
+  more than 32,768 values, and the filters after the first 256 offered stay
+  in Spark.
+- **Columns.** The plan outputs the columns Spark needs, each with its whole
+  type; a query that needs none, such as `count(*)`, reads one column.
+- **Complete pushdown only.** The adapter adopts a planned result without a
+  local plan. When the Connector leaves part of the request to a local plan,
+  which the adapter does not run yet
+  ([#67](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/67)),
+  or cannot plan it, the adapter offers less, in this order, and adopts the
+  first complete result:
+  1. the needed columns of the rows that satisfy every translated filter;
+  2. the needed columns of every row, if there are filters;
+  3. the whole table, of whose columns Spark keeps the needed ones.
+
+  Every filter is applied by Spark, so each of these reads gives the query's
+  rows; a later one only reads more from the Data Source. If none is
+  complete, the query fails with `SparkConnectorException` ("could not plan a
+  complete read"). A planning error, such as `connection`, fails the query
+  with its kind. Planning requests have no time limit.
+- The scan's description, which Spark shows in `EXPLAIN` and its UI, names the
+  filters the adopted request applies and the columns it reads:
+
+  ```text
+  ScalarDBAnalyticsScan pg.public.orders PushedPredicates: [amount > 100, status = 'open'], ReadColumns: [id, amount, status]
+  ```
+
+  `WholeTable` marks the third request. Spark asks the scan builder which
+  predicates it pushed before the scan is planned, so Spark's own log lists
+  those the adapter offered.
+
+### Reading on executors
+
+- A read is one Spark partition: the Connector runs one query and returns one
+  stream. Queries that read several tables read them in parallel.
+- The driver encodes the adopted remote execution, which holds no credentials,
+  into the partition, and the catalog's Connector, connection options, and
+  timeouts into the reader factory
+  ([Execution in another process](../../docs/adapter-implementation.md#execution-in-another-process)).
+  The remote execution is valid only for the library version that planned it,
+  so the driver and the executors load the same adapter jar.
+  The task initializes the executor's library if no one has
+  ([Library initialization](#library-initialization)), opens the Data Source
+  and a session, restores the remote execution, and starts the read. It closes
+  all of them when the task ends, however it ends. The executor never plans
+  again.
+- The query is sent at the task's first pull, and `readTimeout` counts from
+  there until the stream ends. A read over its limit fails with the `timeout`
+  kind.
+- When Spark kills a task, as when a job is cancelled, the adapter cancels its
+  read, also while a pull waits for the Data Source: Spark's interrupt does
+  not reach a call waiting in native code, so the adapter checks every 100 ms
+  whether Spark killed a reading task.
+- A failed read fails the task with `SparkConnectorException`, whose message
+  has the error's kind and the Data Source code, as the catalog's errors do:
+
+  ```text
+  ScalarDB Analytics could not read pg.public.orders in catalog pg: connection: ... (Data Source code 08006)
+  ```
+
+  Rows the read returned before the error are part of an incomplete result,
+  which Spark discards with the task.
+- Batches arrive through the Arrow C Data Interface as Spark `ColumnarBatch`es,
+  with no copy where Spark reads the Arrow type as the mapped type. Before the
+  first pull, each stream column's name, Arrow type, nullability, extension
+  name, and struct field names are checked against the planned type; a
+  difference fails the read as a Connector defect
+  ([Unexpected types](../../docs/analytics-types.md#unexpected-types)).
+- Arrow Java up to 18.3, Spark 4.1's, imports a Decimal32 or Decimal64 column,
+  the encoding of decimals of up to 18 digits, into its 128-bit decimal
+  vector, whose accessors then read the wrong bytes. The adapter reads such
+  columns' data at their real width instead.
+
 ## Type mapping
 
 Each Analytics type maps to one Spark type
 ([Execution](../../docs/analytics-types.md#execution)). The mapping is the
 same on Spark 4.0 and 4.1, since both lines are built from the same sources.
 
-| Analytics type | Spark type | Loss |
-| --- | --- | --- |
-| Boolean | BooleanType | Lossless |
-| Byte, SmallInt, Int, BigInt | ByteType, ShortType, IntegerType, LongType | Lossless |
-| UnsignedByte, UnsignedSmallInt, UnsignedInt | ShortType, IntegerType, LongType | Spark has no unsigned integers; the next wider signed type holds every value, and the type no longer says that values are never negative |
-| UnsignedBigInt | DecimalType(20, 0) | Spark's widest integer is signed 64-bit; a 20-digit decimal holds every value, and the value is no longer an integer type |
-| Float, Double | FloatType, DoubleType | Lossless |
-| Decimal(p, s), p ≤ 38, s ≥ 0 | DecimalType(p, s) | Lossless |
-| Decimal(p, s), s < 0, p − s ≤ 38 | DecimalType(p − s, 0) | Spark refuses a negative scale by default; a scale of 0 with −s more digits holds every value, as Decimal(10, −2) in DecimalType(12, 0), and the declared precision is lost |
-| Decimal(p, s), p > 38 or p − s > 38 | None | Spark decimals hold at most 38 digits; the column is left out of the schema |
-| Text | StringType | Lossless |
-| Blob | BinaryType | Lossless |
-| Date | DateType | Lossless |
-| Time | StringType | Spark 4.0 has no time-of-day type; the value is the text `HH:mm:ss.SSSSSS`, whose fixed width keeps the order and equality of the times |
-| Timestamp | TimestampNTZType | Lossless |
-| TimestampTz | TimestampType | Lossless; Spark shows the instant in the session time zone |
-| Duration | DayTimeIntervalType(DAY, SECOND) | Lossless: microseconds, as Spark reads an Arrow duration |
-| Interval | CalendarIntervalType | Nanoseconds are truncated to microseconds |
-| Array(T) | ArrayType of T's type, with the element nullability | As T |
-| Map(K, V) | MapType of K's and V's types, with the value nullability | As K and V |
-| Struct(...) | StructType of the fields' types, with their names and nullability | As each field |
-| Uuid | StringType | The type's meaning is lost, and values are handled as strings |
-| Json | StringType | The JSON type is lost; the text is kept |
-| Enum | StringType | The member set and order are lost |
-| Year | ShortType | The meaning of a year is lost |
-| TimeWithTimeZone | StringType | The time-of-day meaning is lost; the text is kept |
+| Analytics type | Spark type | Loss | Offered comparisons |
+| --- | --- | --- | --- |
+| Boolean | BooleanType | Lossless | Equality, order |
+| Byte, SmallInt, Int, BigInt | ByteType, ShortType, IntegerType, LongType | Lossless | Equality, order |
+| UnsignedByte, UnsignedSmallInt, UnsignedInt | ShortType, IntegerType, LongType | Spark has no unsigned integers; the next wider signed type holds every value, and the type no longer says that values are never negative | Equality, order, with a literal in the unsigned range |
+| UnsignedBigInt | DecimalType(20, 0) | Spark's widest integer is signed 64-bit; a 20-digit decimal holds every value, and the value is no longer an integer type | Equality, order, with a literal in the unsigned range |
+| Float, Double | FloatType, DoubleType | Lossless | Equality, order; Spark compares as the type does (NaN equals NaN and is largest, −0 equals 0) |
+| Decimal(p, s), p ≤ 38, s ≥ 0 | DecimalType(p, s) | Lossless | Equality, order |
+| Decimal(p, s), s < 0, p − s ≤ 38 | DecimalType(p − s, 0) | Spark refuses a negative scale by default; a scale of 0 with −s more digits holds every value, as Decimal(10, −2) in DecimalType(12, 0), and the declared precision is lost | None |
+| Decimal(p, s), p > 38 or p − s > 38 | None | Spark decimals hold at most 38 digits; the column is left out of the schema | — |
+| Text | StringType | Lossless | Equality, order; Spark's default collation, UTF8_BINARY, compares by bytes as the type does |
+| Blob | BinaryType | Lossless | Equality, order |
+| Date | DateType | Lossless | Equality, order |
+| Time | StringType | Spark 4.0 has no time-of-day type; the value is the text `HH:mm:ss.SSSSSS`, whose fixed width keeps the order and equality of the times | Equality, order, with a literal in the form `HH:mm:ss.SSSSSS`; another text, such as `10:20:30`, compares differently as text and is not offered |
+| Timestamp | TimestampNTZType | Lossless | Equality, order |
+| TimestampTz | TimestampType | Lossless; Spark shows the instant in the session time zone | Equality, order |
+| Duration | DayTimeIntervalType(DAY, SECOND) | Lossless: microseconds, as Spark reads an Arrow duration | Equality, order |
+| Interval | CalendarIntervalType | Nanoseconds are truncated to microseconds | None; Spark does not compare intervals |
+| Array(T) | ArrayType of T's type, with the element nullability | As T | None |
+| Map(K, V) | MapType of K's and V's types, with the value nullability | As K and V | None |
+| Struct(...) | StructType of the fields' types, with their names and nullability | As each field | None |
+| Uuid | StringType | The type's meaning is lost, and values are handled as strings | Equality, with a literal in the canonical lowercase form |
+| Json | StringType | The JSON type is lost; the text is kept | Equality, of the text |
+| Enum | StringType | The member set and order are lost | Equality, with a member's label; the type defines no order |
+| Year | ShortType | The meaning of a year is lost | Equality; the type defines no order |
+| TimeWithTimeZone | StringType | The time-of-day meaning is lost; the text is kept | None; text equality differs from the type's for text in another form |
 
 A nested type whose part has no Spark type, such as an Array of
-Decimal(50, 2), has none either. Reads ([#66](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/66))
-convert values that do not arrive in the Arrow form Spark reads for the mapped
-type, such as unsigned integers, negative-scale decimals, and Time, and add
-the comparisons the adapter offers with how Spark compares each type.
+Decimal(50, 2), has none either. Reads convert the values that do not arrive in
+the Arrow form Spark reads for the mapped type: unsigned integers, decimals with
+a negative scale, Decimal32 and Decimal64, and Time, also inside arrays, maps,
+and structs.
+
+"Offered comparisons" are the comparisons the adapter offers to the Connector
+([Comparison](../../docs/analytics-types.md#comparison)): only where Spark
+compares the mapped type as the Analytics type defines its comparison, so that
+a condition means the same remotely and in Spark. A column of any type can be
+tested with `IS NULL` and `IS NOT NULL`.
 
 ## Native libraries
 
-The jar carries the adapter's classes and the binding's classes. The binding
+The jar carries the adapter's classes, the binding's classes, and:
+
+- protobuf-java and the Substrait classes the adapter generates from the
+  specification version the library pins (v0.69.0), relocated under
+  `com.scalar.db.analytics.connector.spark.shaded`: Spark brings an older
+  protobuf, and other plugins their own Substrait classes;
+- Arrow's `arrow-c-data` of the line's Arrow version (18.1.0 for Spark 4.0,
+  18.3.0 for 4.1), not relocated, since its JNI library is bound to its class
+  names and it imports into Spark's own Arrow vectors. Its license and notice
+  are under `META-INF/third-party/arrow-c-data/`. Spark provides the rest of
+  Arrow.
+
+The binding
 always extracts its JNI library, `libconnector_api_jni`, from the jar. The
 platform libraries (`linux_amd64`, `linux_arm64`, `osx_arm64`) are added to
 the jar by the distribution package's build
@@ -289,6 +439,9 @@ nix develop --command gradle :scalardb-analytics-connectors-spark:build
   `:scalardb-analytics-connectors-spark` of the root Gradle build
   (`settings.gradle.kts`), which has no wrapper, and depends on the binding's
   project, `:scalardb-analytics-connector` (`bindings/java`).
+- It generates the Substrait Java classes with protoc from Maven Central, from
+  the protobuf definitions that `SUBSTRAIT_PROTO_DIR` names; the development
+  shell sets it, as for the DuckDB adapter.
 - The build compiles the same sources once per Spark line, against
   `spark-sql_2.13` of that line, which is `compileOnly` because a cluster
   provides Spark, Scala, and SLF4J.
@@ -297,7 +450,10 @@ nix develop --command gradle :scalardb-analytics-connectors-spark:build
 - The development shell registers the Java 17 toolchain with Gradle.
 
 The tests run Spark in local mode inside the test JVM, with the JVM options
-that Spark's launcher passes on Java 17. They need no Docker.
+that Spark's launcher passes on Java 17. They need no Docker. They compile and
+run against the line's jar, as a cluster would load it, beside Spark's own
+protobuf and Arrow, and use the relocated Substrait classes by their relocated
+names.
 
 - **Native libraries:** the tests use the libraries the binding's build makes
   for its own tests: the test library `libconnector_api`, with the SDK's test
@@ -323,13 +479,35 @@ that Spark's launcher passes on Java 17. They need no Docker.
   - each table metadata state, and `tableExists`;
   - errors of the `data source`, `timeout`, `internal`, and `invalid settings`
     kinds with their messages, and every kind's name;
-  - DDL refused and scans refused at analysis;
+  - DDL and writes refused;
   - the token option in no message, stack trace, `toString`, property, Spark
     output, or captured log line, and the warning for a secret option that
     `spark.redaction.regex` does not match;
   - requests on 8 threads at once while another blocks until its timeout;
   - the Data Source closed when the application ends, and a failed
     initialization tried again.
+- **Reads**, through the catalog and through a test catalog of the test
+  Connector's read behaviors (`BehaviorCatalog`), whose names would fail its
+  table metadata requests:
+  - every Analytics type's value and null through a read of the `values`
+    table, as Spark types;
+  - the translation of each predicate form, each offered type, and each
+    refusal: every offered plan is planned, which validates it, and the
+    condition the test Connector returns in its local plan is compared with
+    the offered one;
+  - the fallback: the test Connector plans only reads of the whole table, so
+    every query with a filter or projection reads the whole table, and Spark's
+    results are checked for each filter form;
+  - conversions the test Connector's values do not reach: extremes and
+    negative values of unsigned integers, Decimal32, Decimal64, and negative
+    scales, several rows, and conversions inside arrays, maps, and structs;
+  - empty results, 1,000 batches, a batch of 100,000 rows, `LIMIT`, and reads
+    on several threads at once;
+  - errors before and after rows, in planning, and of unknown tables; a read
+    over its timeout; a cancelled job whose task waits in a pull;
+  - every allocator and stream released after each test;
+  - the token in no `EXPLAIN` mode, plan description of Spark's SQL UI,
+    `toString` of the scan, factory, or partition, message, or log line.
 - **One JVM per test class**, because loading and initialization are once per
   process. The Gradle task sets both environment variables for the tests.
 

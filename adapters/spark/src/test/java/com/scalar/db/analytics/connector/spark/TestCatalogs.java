@@ -44,6 +44,13 @@ final class TestCatalogs {
     return conf;
   }
 
+  /** The Spark configuration registering a {@link BehaviorCatalog} with {@code options}. */
+  static Map<String, String> behaviorConf(String catalog, Map<String, String> options) {
+    Map<String, String> conf = sparkConf(catalog, options);
+    conf.put("spark.sql.catalog." + catalog, BehaviorCatalog.class.getName());
+    return conf;
+  }
+
   /** Initializes a catalog as Spark does, in a JVM where Spark runs. */
   static SparkConnectorCatalog open(String name, Map<String, String> options) {
     SparkConnectorCatalog catalog = new SparkConnectorCatalog();

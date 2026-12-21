@@ -39,8 +39,8 @@ class CatalogSecretsTest {
       shown.addAll(rows(spark, "SHOW TABLES IN cat.test.public"));
       shown.addAll(rows(spark, "DESCRIBE TABLE EXTENDED cat.test.public.orders"));
       shown.addAll(rows(spark, "SHOW TBLPROPERTIES cat.test.public.orders"));
-      // Spark refuses the scan, with the analyzed plan in the message.
-      shown.add(failure(() -> spark.session.table("cat.test.public.orders")));
+      // The test Connector plans no read of the table, so planning the scan fails.
+      shown.add(failure(() -> spark.session.table("cat.test.public.orders").collect()));
       // Spark redacts a configuration value whose key matches spark.redaction.regex, which
       // matches "token".
       shown.addAll(rows(spark, "SET"));

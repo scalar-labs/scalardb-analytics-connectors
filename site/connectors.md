@@ -9,7 +9,8 @@ The connectors are part of
 components reach data sources through them. A connector is built once per
 source and serves whichever query engine you run. Without ScalarDB Analytics,
 you use the connectors today through the DuckDB extension
-([Using with DuckDB](./guide/duckdb.md)).
+([Using with DuckDB](./guide/duckdb.md)), or through the Spark adapter, which
+is in development ([Using with Spark](./guide/spark.md)).
 
 ::: info Where source metadata is available today
 The DuckDB extension brings the data and the column types into DuckDB, but

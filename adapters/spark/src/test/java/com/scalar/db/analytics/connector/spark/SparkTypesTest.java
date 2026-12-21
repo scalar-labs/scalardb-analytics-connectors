@@ -118,6 +118,7 @@ class SparkTypesTest {
   void aColumnWithoutASparkTypeIsLeftOutAndNamed() {
     ConnectorTable table =
         new ConnectorTable(
+            null,
             "cat.test.public.wide",
             table(
                 List.of("test", "public", "wide"),

@@ -19,7 +19,8 @@ public final class SparkConnectorException extends RuntimeException {
     super(message);
   }
 
-  private SparkConnectorException(String message, ConnectorException cause) {
+  /** A failure whose cause is not the library's error, such as Arrow's failure to import a batch. */
+  SparkConnectorException(String message, Throwable cause) {
     super(message, cause);
   }
 

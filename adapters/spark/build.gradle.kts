@@ -6,6 +6,8 @@
 plugins {
     // No main or test source set: each Spark line has its own (below).
     `java-base`
+    // Relocates the adapter's protobuf and Substrait classes in its jars.
+    id("com.gradleup.shadow") version "8.3.9"
 }
 
 java {
@@ -20,11 +22,18 @@ repositories {
 }
 
 // The Spark release lines, each with the release it is compiled and tested
-// against. Adding a line is one entry here; CI builds every line.
+// against and that release's Arrow Java version, whose arrow-c-data the
+// line's jar carries. Adding a line is one entry here; CI builds every line.
+class SparkLine(val version: String, val arrow: String)
+
 val sparkLines = linkedMapOf(
-    "4.0" to "4.0.5",
-    "4.1" to "4.1.4",
+    "4.0" to SparkLine("4.0.5", "18.1.0"),
+    "4.1" to SparkLine("4.1.4", "18.3.0"),
 )
+
+// The protobuf runtime of the generated Substrait classes, with protoc of the
+// same release. The jars relocate both: Spark brings its own, older protobuf.
+val protobufVersion = "4.34.1"
 
 // Spark 4 is published for Scala 2.13 only.
 val scalaBinaryVersion = "2.13"
@@ -73,11 +82,87 @@ val sparkJvmOptions = listOf(
     "--enable-native-access=ALL-UNNAMED",
 )
 
-tasks.withType<JavaCompile>().configureEach {
-    options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
+// Substrait's Java classes, generated from the protobuf definitions of the
+// specification version that the library's Rust `substrait` crate pins
+// (v0.69.0): the published Java artifacts no longer have that version's
+// extension URIs. The development shell names the definitions, as for the
+// DuckDB adapter (nix/substrait-proto.nix); protoc comes from Maven Central.
+val substraitProtoDirectory: String? = System.getenv("SUBSTRAIT_PROTO_DIR")
+val protoc: Configuration by configurations.creating
+val protobufJava: Configuration by configurations.creating
+dependencies {
+    val osName = System.getProperty("os.name")
+    val os = when {
+        osName.startsWith("Linux") -> "linux"
+        osName.startsWith("Mac OS X") -> "osx"
+        else -> "unsupported"
+    }
+    val arch = when (System.getProperty("os.arch")) {
+        "amd64", "x86_64" -> "x86_64"
+        "aarch64", "arm64" -> "aarch_64"
+        else -> "unsupported"
+    }
+    protoc("com.google.protobuf:protoc:$protobufVersion:$os-$arch@exe")
+    protobufJava("com.google.protobuf:protobuf-java:$protobufVersion")
+}
+val generatedSubstrait = layout.buildDirectory.dir("generated/substrait")
+val generateSubstrait by tasks.registering(Exec::class) {
+    description = "Generates the Substrait Java classes of the pinned specification."
+    // The offered plans need these and what they import.
+    val protos = listOf(
+        "substrait/plan.proto",
+        "substrait/algebra.proto",
+        "substrait/type.proto",
+        "substrait/extensions/extensions.proto",
+    )
+    val wellKnownTypes = layout.buildDirectory.dir("protobuf-includes")
+    inputs.files(protoc)
+    inputs.property("protos", protos)
+    if (substraitProtoDirectory != null) {
+        inputs.dir(substraitProtoDirectory)
+    }
+    outputs.dir(generatedSubstrait)
+    doFirst {
+        checkNotNull(substraitProtoDirectory) {
+            "SUBSTRAIT_PROTO_DIR must name the proto directory of Substrait v0.69.0, as the development shell does"
+        }
+        val out = generatedSubstrait.get().asFile
+        out.deleteRecursively()
+        out.mkdirs()
+        // protobuf-java carries the well-known types, such as google/protobuf/any.proto.
+        copy {
+            from(zipTree(protobufJava.singleFile)) { include("google/protobuf/*.proto") }
+            into(wellKnownTypes)
+        }
+        val executable = protoc.singleFile
+        executable.setExecutable(true)
+        commandLine(
+            listOf(
+                executable.path,
+                "--proto_path=$substraitProtoDirectory",
+                "--proto_path=${wellKnownTypes.get().asFile.path}",
+                "--java_out=${out.path}",
+            ) + protos,
+        )
+    }
+}
+// Generated code is compiled on its own, without the adapter's lint options.
+val substrait = sourceSets.create("substrait") {
+    java.setSrcDirs(listOf(generatedSubstrait))
+}
+tasks.named(substrait.compileJavaTaskName) { dependsOn(generateSubstrait) }
+dependencies {
+    add(substrait.implementationConfigurationName, "com.google.protobuf:protobuf-java:$protobufVersion")
 }
 
-for ((line, sparkVersion) in sparkLines) {
+tasks.withType<JavaCompile>().configureEach {
+    if (name != substrait.compileJavaTaskName) {
+        options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
+    }
+}
+
+for ((line, sparkLine) in sparkLines) {
+    val sparkVersion = sparkLine.version
     // spark40, spark41, ...
     val name = "spark" + line.replace(".", "")
     val title = name.replaceFirstChar(Char::titlecase)
@@ -86,21 +171,26 @@ for ((line, sparkVersion) in sparkLines) {
     val main = sourceSets.create(name) {
         java.setSrcDirs(listOf("src/main/java"))
         resources.setSrcDirs(listOf("src/main/resources"))
+        compileClasspath += substrait.output
+        runtimeClasspath += substrait.output
     }
     val test = sourceSets.create("${name}Test") {
         java.setSrcDirs(listOf("src/test/java"))
         resources.setSrcDirs(listOf("src/test/resources"))
-        compileClasspath += main.output
-        runtimeClasspath += main.output
     }
 
     dependencies {
         // Spark, with Scala and SLF4J, is on the cluster's classpath.
         add(main.compileOnlyConfigurationName, spark)
         add(main.implementationConfigurationName, project(binding))
+        add(main.implementationConfigurationName, "com.google.protobuf:protobuf-java:$protobufVersion")
+        // The C Data interface of the line's Arrow, without the Arrow jars it
+        // depends on, which Spark provides.
+        add(main.implementationConfigurationName, "org.apache.arrow:arrow-c-data:${sparkLine.arrow}") {
+            isTransitive = false
+        }
 
         add(test.implementationConfigurationName, spark)
-        add(test.implementationConfigurationName, project(binding))
         add(test.implementationConfigurationName, platform("org.junit:junit-bom:5.11.4"))
         add(test.implementationConfigurationName, "org.junit.jupiter:junit-jupiter")
         add(test.runtimeOnlyConfigurationName, "org.junit.platform:junit-platform-launcher")
@@ -112,24 +202,49 @@ for ((line, sparkVersion) in sparkLines) {
         options.compilerArgs.add("-Xlint:-classfile")
     }
 
-    val runtimeClasspath = configurations.getByName(main.runtimeClasspathConfigurationName)
-    val jar = tasks.register<Jar>("jar$title") {
+    val jar = tasks.register<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>("jar$title") {
         description = "Assembles the adapter jar for Spark $line."
         group = BasePlugin.BUILD_GROUP
         archiveBaseName = "scalardb-analytics-connectors-spark-${line}_$scalaBinaryVersion"
-        from(main.output)
-        // The binding's classes, which have no dependencies of their own, so
-        // that one jar goes on Spark's classpath. The native libraries are not
-        // in it yet: the distribution package's build, which builds them for
-        // every platform, adds them (#69).
-        from(runtimeClasspath.elements.map { files -> files.map { zipTree(it) } }) {
-            exclude("META-INF/MANIFEST.MF")
+        archiveClassifier = ""
+        from(main.output, substrait.output)
+        // The binding's classes, protobuf, and arrow-c-data, so that one jar
+        // goes on Spark's classpath. The connector library is not in it yet:
+        // the distribution package's build, which builds it for every
+        // platform, adds it (#69).
+        configurations = listOf(project.configurations.getByName(main.runtimeClasspathConfigurationName))
+        // Spark and other plugins bring their own protobuf and Substrait
+        // classes. arrow-c-data is not relocated: its JNI library binds to its
+        // class names, and it works on Spark's own Arrow vectors.
+        relocate("com.google.protobuf", "com.scalar.db.analytics.connector.spark.shaded.protobuf")
+        relocate("io.substrait.proto", "com.scalar.db.analytics.connector.spark.shaded.substrait")
+        exclude("google/protobuf/*.proto", "module-info.class")
+        // arrow-c-data is added below, so that its license files do not take
+        // the place of the adapter's.
+        dependencies {
+            exclude(dependency("org.apache.arrow:arrow-c-data:.*"))
+        }
+        val arrowCData = project.configurations.getByName(main.runtimeClasspathConfigurationName)
+            .filter { it.name.startsWith("arrow-c-data-") }
+        from(arrowCData.elements.map { files -> files.map { zipTree(it) } }) {
+            exclude("META-INF/**")
+        }
+        from(arrowCData.elements.map { files -> files.map { zipTree(it) } }) {
+            include("META-INF/LICENSE", "META-INF/NOTICE")
+            eachFile { path = "META-INF/third-party/arrow-c-data/" + sourceName }
+            includeEmptyDirs = false
         }
         from(repositoryRoot.resolve("LICENSE")) {
             into("META-INF")
         }
-        duplicatesStrategy = DuplicatesStrategy.FAIL
     }
+
+    // The tests compile and run against the line's jar, as Spark runs it:
+    // with the binding, the relocated protobuf and Substrait classes, which
+    // the tests use under their relocated names, and arrow-c-data, beside
+    // Spark's own protobuf and Arrow.
+    test.compileClasspath += files(jar)
+    test.runtimeClasspath += files(jar)
 
     val testTask = tasks.register<Test>("test$title") {
         description = "Runs the tests on Spark $sparkVersion."
