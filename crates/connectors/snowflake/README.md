@@ -555,7 +555,7 @@ proxy cannot stand in for the host. The proxy then closes every new
 connection for two minutes, longer than gosnowflake's retries of a failed
 request take, and the fixture waits for that to end before it drops its
 objects. The suite reports nothing per stop case, so the fixture writes
-each stop case it starts to standard error. The Go runtime reads the environment
-when the driver loads, so the test runs the suite in a child process with
-`HTTPS_PROXY` and `SNOWFLAKE_DISABLE_PLATFORM_DETECTION` set. One credential
-cannot show permission denied, so that error is not covered.
+each stop case it starts to standard error. The Go runtime reads the
+environment when the driver loads, so the test runs the suite in a child
+process with `HTTPS_PROXY` and `SNOWFLAKE_DISABLE_PLATFORM_DETECTION` set.
+One credential cannot show permission denied, so that error is not covered.
