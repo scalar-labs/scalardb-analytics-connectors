@@ -39,9 +39,11 @@ refreshes the OAuth token. Azure Entra ID tokens and user-to-machine OAuth
 are not offered.
 
 `catalog` limits the namespace list and the table list to one Unity Catalog
-catalog. It does not limit the table metadata request, and generated SQL
-qualifies every table with its catalog, so it is not passed to the driver.
-It is a setting of the Data Source.
+catalog. It is compared exactly with the stored name, without case folding,
+so give the name as stored, which Unity Catalog keeps in lower case:
+`catalog=Main` lists nothing for `main`. It does not limit the table
+metadata request, and generated SQL qualifies every table with its catalog,
+so it is not passed to the driver. It is a setting of the Data Source.
 
 The connection options map to the driver's options in one function,
 `DatabricksOptions::driver_options`: `databricks.server_hostname`,
@@ -123,7 +125,9 @@ reading principal about the table:
 Not read: owners, creation and alteration times and principals, and storage
 paths, which change without a change of the table's definition; view
 definitions; Delta CHECK constraints, which live in table properties; and
-identifiers, which `information_schema` does not offer.
+identifiers, which `information_schema` does not offer. Table and column
+comments are read, since a comment is part of the table's definition: a
+`COMMENT ON` changes the source metadata.
 
 Table metadata derives from the document without settings:
 
@@ -174,9 +178,14 @@ that compares it.
 
 A namespace is a catalog and a schema, `[catalog, schema]`, and a table is
 named by its catalog, schema, and name. A namespace name filter applies to
-the schema name. `system.information_schema` spans every catalog of the
-metastore, so each request runs one statement per `information_schema` view
-whatever namespaces it names.
+the schema name only, so it selects that schema in every listed catalog, and
+combined with the `catalog` option it selects one namespace. This holds
+until [#104](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/104)
+makes the filter match whole namespace sequences.
+
+`system.information_schema` spans every catalog of the metastore, so each
+request runs one statement per `information_schema` view whatever
+namespaces it names.
 
 Not listed or read:
 
