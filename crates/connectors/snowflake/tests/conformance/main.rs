@@ -15,6 +15,11 @@
 //! through which the connector reaches Snowflake and the fixture breaks its
 //! connections, and which sets `SNOWFLAKE_DISABLE_PLATFORM_DETECTION` so that
 //! gosnowflake does not probe the cloud providers' metadata endpoints.
+//!
+//! The suite reports nothing per stop case, so the fixture writes each stop
+//! case it can tell from the suite's calls to standard error, with how many
+//! of the run's queries the query history shows running when the case
+//! breaks its connections and when it first checks that the source is idle.
 
 mod account;
 mod metadata;
@@ -25,6 +30,8 @@ use std::{
     net::{Ipv4Addr, TcpListener},
     path::PathBuf,
     process::Command,
+    sync::{Mutex, PoisonError},
+    time::Instant,
 };
 
 use connector_sdk::{
@@ -100,6 +107,36 @@ pub struct SnowflakeFixture {
     schema: String,
     /// A second schema, for reads across namespaces.
     other_schema: String,
+    /// The stop case running, for the fixture's reports.
+    stop_case: Mutex<StopCase>,
+}
+
+/// The stop case the suite runs, as the fixture tells it from the suite's
+/// calls: `conformance::stop` reads the waiting read for a cancelled pull,
+/// an expired read, and a broken connection, in that order, and the long
+/// read for a released stream between the second and the third.
+#[derive(Default)]
+struct StopCase {
+    waiting_reads: usize,
+    name: &'static str,
+    started: Option<Instant>,
+    /// Whether the case reported its first check that the source is idle.
+    checked: bool,
+}
+
+impl StopCase {
+    fn start(&mut self, name: &'static str) {
+        self.name = name;
+        self.started = Some(Instant::now());
+        self.checked = false;
+        eprintln!("stop case {name}: starts");
+    }
+
+    fn elapsed(&self) -> std::time::Duration {
+        self.started
+            .map(|started| started.elapsed())
+            .unwrap_or_default()
+    }
 }
 
 impl SnowflakeFixture {
@@ -111,7 +148,14 @@ impl SnowflakeFixture {
             proxy,
             schema,
             other_schema,
+            stop_case: Mutex::default(),
         }
+    }
+
+    fn stop_case(&self) -> std::sync::MutexGuard<'_, StopCase> {
+        self.stop_case
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A table in `schema` of the fixture's database.
@@ -265,6 +309,16 @@ impl Fixture for SnowflakeFixture {
     /// A view that counts the rows `GENERATOR` produces for ten minutes and
     /// returns nothing before it ends.
     fn waiting_read(&self) -> Plan {
+        let mut stop_case = self.stop_case();
+        stop_case.waiting_reads += 1;
+        let name = match stop_case.waiting_reads {
+            1 => "cancelled pull",
+            2 => "expired read",
+            3 => "broken connection",
+            _ => "unknown waiting read",
+        };
+        stop_case.start(name);
+        drop(stop_case);
         ReadPlan::new(
             self.table("SLOW").each_ref().map(String::as_str),
             vec![("N", decimal(18, 0, true))],
@@ -276,6 +330,7 @@ impl Fixture for SnowflakeFixture {
     /// before a query ends, so the first batch arrives once the warehouse
     /// has produced them all, and the rest remain to be downloaded.
     fn long_read(&self) -> Plan {
+        self.stop_case().start("released stream");
         ReadPlan::new(
             self.table("ENDLESS").each_ref().map(String::as_str),
             vec![("N", decimal(19, 0, true))],
@@ -292,7 +347,17 @@ impl Fixture for SnowflakeFixture {
     /// No query of the user that names the fixture's schema is queued,
     /// running, or waiting for the warehouse, by the query history.
     fn source_is_idle(&self) -> bool {
-        self.account.running_queries(&self.schema) == 0
+        let running = self.account.running_queries(&self.schema);
+        let mut stop_case = self.stop_case();
+        if !stop_case.checked || running == 0 {
+            eprintln!(
+                "stop case {}: {running} queries running at {:?}",
+                stop_case.name,
+                stop_case.elapsed()
+            );
+            stop_case.checked = true;
+        }
+        running == 0
     }
 
     fn known_interruption_deviations(&self) -> Vec<(Interruption, &'static str)> {
@@ -300,8 +365,18 @@ impl Fixture for SnowflakeFixture {
     }
 
     /// Breaks the connections and keeps the network down for longer than
-    /// gosnowflake's retries ([`proxy`]).
+    /// gosnowflake's retries ([`proxy`]), first reporting how many of the
+    /// run's queries are running, which shows whether the read's statement
+    /// had reached Snowflake.
     fn break_connections(&self) {
+        let running = self.account.running_queries(&self.schema);
+        let stop_case = self.stop_case();
+        eprintln!(
+            "stop case {}: {running} queries running at {:?}; breaking the connections",
+            stop_case.name,
+            stop_case.elapsed()
+        );
+        drop(stop_case);
         self.proxy.break_connections();
     }
 }

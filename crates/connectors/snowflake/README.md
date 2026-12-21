@@ -449,7 +449,9 @@ so a passing case does not show that the connector stops a statement
 already running at Snowflake. The suite is to interrupt a read only once
 the fixture sees its statement running at the source
 ([#105](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/105)),
-which closes this gap; until then it stays. Likewise,
+which closes this gap; until then the fixture writes to standard error how
+many of the run's queries were running when it broke the connections and
+when each case first checked that the source was idle. Likewise,
 Snowflake returns the long read's first batch only once its query has
 ended, so releasing that read finds no query running at Snowflake, and the
 suite's check that releasing a stream partway stops the source query passes
@@ -552,7 +554,8 @@ gosnowflake checks Snowflake's certificate against its host name, so a
 proxy cannot stand in for the host. The proxy then closes every new
 connection for two minutes, longer than gosnowflake's retries of a failed
 request take, and the fixture waits for that to end before it drops its
-objects. The Go runtime reads the environment
+objects. The suite reports nothing per stop case, so the fixture writes
+each stop case it starts to standard error. The Go runtime reads the environment
 when the driver loads, so the test runs the suite in a child process with
 `HTTPS_PROXY` and `SNOWFLAKE_DISABLE_PLATFORM_DETECTION` set. One credential
 cannot show permission denied, so that error is not covered.

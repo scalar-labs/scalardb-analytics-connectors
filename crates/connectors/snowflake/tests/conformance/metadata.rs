@@ -243,6 +243,16 @@ fn value_types(fixture: &SnowflakeFixture) -> TableMetadata {
 /// `CHARACTER_OCTET_LENGTH`. A length the account reports must be that
 /// default; with none, the type is bare `BINARY`.
 fn binary_type(fixture: &SnowflakeFixture) -> String {
+    for column in ["CHARACTER_MAXIMUM_LENGTH", "CHARACTER_OCTET_LENGTH"] {
+        let reported = fixture.account.try_sql(&format!(
+            "SELECT {column} FROM \"{}\".INFORMATION_SCHEMA.COLUMNS \
+             WHERE TABLE_SCHEMA = '{}' AND TABLE_NAME = 'VALUE_TYPES' \
+             AND COLUMN_NAME = 'BYTES'",
+            fixture.account.database.replace('"', "\"\""),
+            fixture.schema.replace('\'', "''")
+        ));
+        eprintln!("VALUE_TYPES.BYTES {column}: {reported:?}");
+    }
     let lengths = fixture
         .account
         .try_sql(&format!(
