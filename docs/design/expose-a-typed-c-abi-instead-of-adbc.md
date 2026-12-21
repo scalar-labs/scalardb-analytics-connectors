@@ -44,4 +44,5 @@ The library publishes its own C header and versions it with the library as
 described in
 [Compatibility and versions](../connector-contract.md#compatibility-and-versions).
 Language bindings for callers wrap this C ABI rather than an ADBC driver
-manager.
+manager
+([Layer the caller APIs over one library](layer-caller-apis-over-one-library.md)).

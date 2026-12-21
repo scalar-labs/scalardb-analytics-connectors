@@ -110,11 +110,14 @@ other caller does:
 
 ~~~text
 adapters/duckdb (C++, CMake) --> C API of connector-api
+JVM adapters --> Java binding --> connector-api-jni --> C API of connector-api
 ~~~
 
 The [connector contract](connector-contract.md) defines the language-neutral
 semantics used across implementation languages. Public bindings and runtime
 formats implement that contract without becoming a Data Source-specific layer.
+How they are layered is recorded in
+[Layer the caller APIs over one library](design/layer-caller-apis-over-one-library.md).
 
 ## Design priorities
 
@@ -143,6 +146,8 @@ formats implement that contract without becoming a Data Source-specific layer.
 | connector-salesforce-client | The Salesforce REST API client the Salesforce connector reads through |
 | Connector | One supported system's catalog interpretation, type mappings, and Data Source-specific processing |
 | connector-api | C API implementation and assembly of the connector crates |
+| connector-api-jni | The Java binding's JNI library: loads `libconnector_api` and calls it through the C API, with no Connectors or runtime |
+| Java binding | The Java API over `connector-api-jni` for JVM callers, such as the Spark adapter and the Physical Catalog |
 | DuckDB adapter | DuckDB's catalog of attached Data Sources, scan planning and result adoption, and the Analytics-to-DuckDB type mapping |
 
 An outer component may select and compose capabilities from inner components.
