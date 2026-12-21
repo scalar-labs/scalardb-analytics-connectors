@@ -346,7 +346,8 @@ guarantee.
 
 No combination of Databricks, driver, and platform is listed as tested yet.
 The connector's conformance suite has passed once, run by hand against an
-Azure Databricks workspace with driver 0.4.0, and no scheduled job runs it.
+Azure Databricks workspace with driver 0.4.0, and a weekly job now runs it
+against that workspace.
 Its unit tests and its tests of the driver against a local listener need no
 workspace.
 

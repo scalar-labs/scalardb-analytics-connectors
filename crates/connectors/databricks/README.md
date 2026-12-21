@@ -426,8 +426,12 @@ Only combinations that passed this crate's tests are listed.
 | --- | --- | --- |
 
 None is listed yet: the suite has passed once, by hand, against an Azure
-Databricks workspace ([Known limitations](#known-limitations)), and no
-scheduled job runs it.
+Databricks workspace ([Known limitations](#known-limitations)).
+`.github/workflows/databricks-account.yml` runs it against that workspace
+weekly and when started by hand, as a service principal with OAuth
+machine-to-machine authentication, in the catalog `main` unless the
+repository variable `SCALAR_DB_ANALYTICS_CI_DATABRICKS_CATALOG` names
+another.
 
 ## Tests
 
