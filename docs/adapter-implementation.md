@@ -136,6 +136,15 @@ adapter's class that the Query Engine serializes to its workers, such as a
 Spark input partition or a Trino split, carries these bytes as a field. The
 Query Engine owns the serialization; the adapter never interprets the bytes.
 
+The executing process also needs the connection settings to open its data
+source. When it does not hold them, as when the planning process got them from
+the Physical Catalog, the adapter sends them from the planning process, separate
+from the encoded bytes and once per scan where the Query Engine allows it, such
+as in Spark's `PartitionReaderFactory`. Secret values among them stay out of
+logs, plan descriptions, and the string form of the class that carries them.
+The adapter's documentation tells users to encrypt the Query Engine's internal
+connections.
+
 ## Building offered plans
 
 An adapter builds offered plans with its own language's Substrait library, such
