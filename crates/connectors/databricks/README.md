@@ -51,7 +51,8 @@ The connection options map to the driver's options in one function,
 `databricks.http_path`, `databricks.port`, `databricks.auth_type` (`pat` or
 `oauth-m2m`), `databricks.access_token`, `databricks.oauth.client_id`, and
 `databricks.oauth.client_secret`. The driver has no option that limits
-connecting, so the library's connection timeout does not reach it.
+connecting, so the library's connection timeout does not reach it
+([Known limitations](#known-limitations)).
 
 The connector runs the session settings as statements when a session
 opens. Each ADBC connection of the driver holds one database/sql connection
@@ -298,7 +299,10 @@ against:
   its `information_schema` statements, which took about a second there:
   the query history lists no statement of the read in any of these cases.
   That the connector stops a read whose statement is running at the
-  warehouse is therefore to verify;
+  warehouse is therefore to verify. The suite is to interrupt a read only
+  once the fixture sees its statement running at the source
+  ([#105](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/105)),
+  which closes this gap; until then it stays;
 
 - the suite stopped progressing at its first case that cancels a read
   waiting for its first batch, and that read's statement kept running at
@@ -383,12 +387,15 @@ returns at once.
 
 The library's connection timeout does not limit opening a session, as the
 contract requires: the driver has no option for it, so opening a session
-waits as long as the driver does. The driver gives up connecting a TCP
+waits up to the driver's own limits. The driver gives up connecting a TCP
 connection after 30 seconds and a TLS handshake after 10, makes no HTTP
 retries, and waits for each request's response up to 15 minutes; its
 check of the new session waits up to 60 seconds. A host that accepts the
 connection and never answers therefore fails after about 10 seconds, and
 one that completes the TLS handshake and never answers after 15 minutes.
+The connector will pass the connection timeout to the driver once the
+driver offers an option for it, requested from the ADBC Driver Foundry in
+TODO-LINK.
 
 A warehouse that accepts only the Statement Execution API and rejects the
 Thrift protocol, such as a real-time warehouse, cannot be read: the
@@ -408,8 +415,10 @@ runs by then: the driver returns no row of a statement before the
 warehouse has finished it, waiting for `FINISHED_STATE` before it fetches a
 result page, so a read's first batch arrives only after its statement has
 ended. The suite's check that releasing a stream partway stops the source
-query therefore does not run for this connector. In the one workspace the
-suite ran against, a read of rows the warehouse kept producing returned no
+query therefore does not run for this connector: by the time a stream can
+be released, nothing runs at the source to stop. If a later driver returns
+rows while the statement still runs, the check is to run again. In the one
+workspace the suite ran against, a read of rows the warehouse kept producing returned no
 first batch for two minutes, until the fixture cancelled its statement.
 Releasing a read closes its operation with `CloseOperation`, as described
 above.
