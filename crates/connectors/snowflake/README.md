@@ -54,11 +54,11 @@ may not use fails opening the session, also as `invalid settings`, and a
 `role` not granted to the user as `permission denied`.
 
 `database` limits the namespace list and the table list to one database. It
-is compared exactly with the stored name, which is upper case for a database
-created without quotes, so `database=sales` lists nothing for `SALES`. It
-does not limit the table metadata request, and generated SQL qualifies every
-table with its database, so it is not passed to the driver. It is a setting
-of the Data Source.
+is compared exactly with the stored name, without case folding, so give the
+name as stored: upper case for a database created without quotes.
+`database=sales` lists nothing for `SALES`. It does not limit the table
+metadata request, and generated SQL qualifies every table with its database,
+so it is not passed to the driver. It is a setting of the Data Source.
 
 The connection options map to the driver's options in one function,
 `SnowflakeOptions::driver_options`: `adbc.snowflake.sql.account`, `username`,
@@ -156,7 +156,9 @@ session's role about the table:
 Not read: owners, creation and alteration times, row counts, and sizes,
 which change without a change of the table's definition; view definitions;
 clustering keys; and identifiers, which `INFORMATION_SCHEMA` does not offer
-(only `ACCOUNT_USAGE` has table IDs, hours late).
+(only `ACCOUNT_USAGE` has table IDs, hours late). Table and column comments
+are read, since a comment is part of the table's definition: a `COMMENT ON`
+changes the source metadata.
 
 Table metadata derives from the document without settings:
 
@@ -215,14 +217,19 @@ that compares it.
 
 A namespace is a database and a schema, `[database, schema]`, and a table is
 named by its database, schema, and name. A namespace name filter applies to
-the schema name. Snowflake has an `INFORMATION_SCHEMA` per database and none
-that spans the account, so the lists read the databases with
-`SHOW TERSE DATABASES` and then each database's `INFORMATION_SCHEMA` with one
-statement; the table metadata request reads each requested database's
-tables and columns with one statement each, and the keys with three `SHOW`
-commands per schema that holds a requested base table. A database whose
-`INFORMATION_SCHEMA` can no longer be read, because it is gone or the role
-lost access after it was listed, is an unreadable range of the lists.
+the schema name only, so it selects that schema in every listed database,
+and combined with the `database` option it selects one namespace. This holds
+until [#104](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/104)
+makes the filter match whole namespace sequences.
+
+Snowflake has an `INFORMATION_SCHEMA` per database and none that spans the
+account, so the lists read the databases with `SHOW TERSE DATABASES` and
+then each database's `INFORMATION_SCHEMA` with one statement; the table
+metadata request reads each requested database's tables and columns with one
+statement each, and the keys with three `SHOW` commands per schema that
+holds a requested base table. A database whose `INFORMATION_SCHEMA` can no
+longer be read, because it is gone or the role lost access after it was
+listed, is an unreadable range of the lists.
 
 Not listed or read:
 
