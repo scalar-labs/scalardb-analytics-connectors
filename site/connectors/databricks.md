@@ -42,11 +42,11 @@ and `client_secret`.
 | `access_token` | String | Either this or `client_id` and `client_secret` | Yes | — | Personal access token |
 | `client_id` | String | With `client_secret` | No | — | OAuth client ID of a service principal, for OAuth machine-to-machine authentication |
 | `client_secret` | String | With `client_id` | Yes | — | OAuth secret of the service principal |
-| `catalog` | String | No | No | — | Unity Catalog catalog that the schema and table lists are limited to; without it, every catalog the principal can see is listed |
+| `catalog` | String | No | No | — | Unity Catalog catalog that the schema and table lists are limited to, in lower case; without it, every catalog the principal can see is listed |
 
 A value must have the option's type: DuckDB accepts `port 443` and rejects
 `port '443'`. `http_path` must start with `/`, and `catalog` must not be
-empty. `access_token` together with `client_id` or `client_secret`, or
+empty or contain an upper-case letter. `access_token` together with `client_id` or `client_secret`, or
 `client_id` without `client_secret` or the reverse, fails with
 `invalid settings`.
 
@@ -63,9 +63,10 @@ contains a dot, write it in double quotes in SQL, as in
 `dbx."main.sales".orders`
 ([Schemas and tables](../guide/duckdb.md#schemas-and-tables)).
 
-`catalog` is compared exactly with the stored name, without case folding, so
-give it as stored. Unity Catalog keeps names in lower case, so
-`catalog 'Main'` lists nothing for the catalog `main`.
+`catalog` is compared exactly with the stored name, without case folding.
+Unity Catalog stores catalog names in lower case, so give the name in lower
+case: `catalog 'Main'` fails with `invalid settings` instead of listing
+nothing.
 
 ::: tip Keep credentials out of statements
 A DuckDB secret can hold the connection options instead of the ATTACH

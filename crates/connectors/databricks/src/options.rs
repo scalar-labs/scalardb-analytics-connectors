@@ -91,8 +91,9 @@ pub(crate) fn descriptors() -> Vec<OptionDescriptor> {
             false,
             String,
             None,
-            "Unity Catalog catalog that the namespace and table lists are limited to; \
-             without it, every catalog the principal can see is listed.",
+            "Unity Catalog catalog that the namespace and table lists are limited to, \
+             in lower case as Unity Catalog stores it; without it, every catalog the \
+             principal can see is listed.",
         ),
     ]
 }
@@ -152,6 +153,18 @@ impl DatabricksOptions {
         let catalog = plain(options, CATALOG).map(str::to_owned);
         if catalog.as_deref() == Some("") {
             return Err(invalid(format!("option `{CATALOG}` must not be empty")));
+        }
+        // The catalog is compared exactly with stored names, which Unity
+        // Catalog keeps in lower case, so an upper-case letter could only
+        // list nothing.
+        if catalog
+            .as_deref()
+            .is_some_and(|catalog| catalog.contains(char::is_uppercase))
+        {
+            return Err(invalid(format!(
+                "option `{CATALOG}` must be in lower case: Unity Catalog stores catalog names \
+                 in lower case, and the option is compared exactly"
+            )));
         }
         Ok(Self {
             host: host.to_owned(),
@@ -403,6 +416,9 @@ mod tests {
             (with_base(&[("port", "65536")]), "port"),
             (with_base(&[("port", "-1")]), "port"),
             (with_base(&[("catalog", "")]), "catalog"),
+            (with_base(&[("catalog", "Main")]), "catalog"),
+            (with_base(&[("catalog", "MAIN")]), "catalog"),
+            (with_base(&[("catalog", "sales_É")]), "catalog"),
             (vec![("http_path", "/p")], "host"),
             (vec![("host", "adb.example.net")], "http_path"),
         ] {
@@ -415,6 +431,24 @@ mod tests {
                 "{}",
                 error.safe_message()
             );
+        }
+    }
+
+    #[test]
+    fn a_catalog_with_an_upper_case_letter_is_rejected_saying_names_are_lower_case() {
+        let error = parse(&with_base(&[("access_token", TOKEN), ("catalog", "Main")])).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidSettings);
+        assert!(!error.retryable());
+        assert!(
+            error.safe_message().contains("lower case"),
+            "{}",
+            error.safe_message()
+        );
+        assert!(!error.safe_message().contains("Main"));
+        for catalog in ["main", "sales_2026", "dev-ü", "カタログ"] {
+            let options =
+                parse(&with_base(&[("access_token", TOKEN), ("catalog", catalog)])).unwrap();
+            assert_eq!(options.catalog.as_deref(), Some(catalog));
         }
     }
 

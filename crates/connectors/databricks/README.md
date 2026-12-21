@@ -40,10 +40,11 @@ are not offered.
 
 `catalog` limits the namespace list and the table list to one Unity Catalog
 catalog. It is compared exactly with the stored name, without case folding,
-so give the name as stored, which Unity Catalog keeps in lower case:
-`catalog=Main` lists nothing for `main`. It does not limit the table
-metadata request, and generated SQL qualifies every table with its catalog,
-so it is not passed to the driver. It is a setting of the Data Source.
+as the contract compares names. Unity Catalog stores catalog names in lower
+case, so a `catalog` with an upper-case letter could match none and is
+`invalid settings`, saying so. It does not limit the table metadata request,
+and generated SQL qualifies every table with its catalog, so it is not
+passed to the driver. It is a setting of the Data Source.
 
 The connection options map to the driver's options in one function,
 `DatabricksOptions::driver_options`: `databricks.server_hostname`,
