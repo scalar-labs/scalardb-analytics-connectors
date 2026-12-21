@@ -28,6 +28,7 @@ the Semantic Catalog ([Source metadata](./guide/source-metadata.md#getting-sourc
 | [Oracle](./connectors/oracle.md) | `oracle` | The Oracle Instant Client ODBC driver, which you install | None yet |
 | [Salesforce](./connectors/salesforce.md) | `salesforce` | The Salesforce REST API, with OAuth 2.0 | All platforms |
 | [DynamoDB](./connectors/dynamodb.md) | `dynamodb` | The AWS SDK for Rust, built into the library | All platforms |
+| [Snowflake](./connectors/snowflake.md) | `snowflake` | The ADBC Driver Foundry Snowflake driver, included in the package | All platforms |
 
 The packages are built for `osx_arm64`, `linux_amd64`, and `linux_arm64`
 ([Getting started](./guide/getting-started.md)). The Oracle connector is in

@@ -216,11 +216,12 @@ in a batch after the one that loads the extension, not in the same batch.
 | Table | One of the namespace's tables, with the columns that have an [Analytics type](./analytics-types.md) |
 
 A namespace is identified by its name path: the sequence of names that leads
-to it at the source. A schema is named by that path joined with dots. Every
-connector today has one-name namespaces, such as a PostgreSQL schema or
+to it at the source. A schema is named by that path joined with dots. Most
+connectors have one-name namespaces, such as a PostgreSQL schema or
 Salesforce's `sobjects`, so the schema name is that one name, as in
-`pg.public.orders`. A path of several names, such as a catalog and a schema,
-would give a schema name such as `main.public`.
+`pg.public.orders`. A path of several names, such as a Snowflake database and
+schema, gives a schema name such as `SALES.PUBLIC`, which SQL writes in
+double quotes, as in `sf."SALES.PUBLIC".ORDERS`.
 
 A name containing a dot or a double quote is double-quoted inside the schema
 name, as in `"a.b"` or `main."a.b"`, so that two namespaces never share a

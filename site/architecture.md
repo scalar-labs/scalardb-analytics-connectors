@@ -218,7 +218,7 @@ Arrow is its Data Source access. It takes one of two forms:
 
 | Form | How it works | Connectors today |
 | --- | --- | --- |
-| ADBC access | Goes through an ADBC driver, a separate artifact the library loads at run time | PostgreSQL, MySQL |
+| ADBC access | Goes through an ADBC driver, a separate artifact the library loads at run time | PostgreSQL, MySQL, Snowflake |
 | Direct access | Code built into the library reads the source | Salesforce, through its REST API client; DynamoDB, through the AWS SDK for Rust |
 | Direct access through ODBC | The connector calls the ODBC driver manager through `connector-odbc`; the source's ODBC driver stays outside the library | SQL Server through ODBC, Oracle |
 

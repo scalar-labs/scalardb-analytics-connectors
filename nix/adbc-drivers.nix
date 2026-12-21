@@ -9,10 +9,10 @@
   symlinkJoin,
   unzip,
   autoPatchelfHook,
-  # The `adbc_driver_postgresql` and `adbc_driver_mysql` entries of
-  # packaging/dependencies.json.
+  # The `adbc_driver_<name>` entries of packaging/dependencies.json.
   postgresqlPin,
   mysqlPin,
+  snowflakePin,
   # The platform name packaging/dependencies.json keys its files by.
   platform,
 }:
@@ -72,12 +72,38 @@ let
       EOF
     '';
   };
+  # The ADBC Driver Foundry Snowflake driver that the Snowflake connector's
+  # tests load, from the release archive the distribution package ships. Its
+  # archive ships one self-contained shared library.
+  snowflakeArchive = snowflakePin.archives.${platform};
+  snowflake = stdenv.mkDerivation {
+    pname = "adbc-driver-snowflake";
+    version = snowflakePin.version;
+    src = fetchurl { inherit (snowflakeArchive) url hash; };
+    sourceRoot = ".";
+    dontBuild = true;
+    dontFixup = true;
+    # The manifest names the library relative to itself, as in the
+    # distribution package.
+    installPhase = ''
+      install -Dm755 ${snowflakeArchive.library} $out/lib/${snowflakeArchive.library}
+      cat > $out/lib/adbc_driver_snowflake.toml <<EOF
+      manifest_version = 1
+      name = "${snowflakePin.name}"
+      version = "${snowflakePin.version}"
+
+      [Driver]
+      shared = "${snowflakeArchive.library}"
+      EOF
+    '';
+  };
 in
 symlinkJoin {
   name = "adbc-drivers";
   paths = [
     postgresql
     mysql
+    snowflake
   ];
-  passthru = { inherit postgresql mysql; };
+  passthru = { inherit postgresql mysql snowflake; };
 }
