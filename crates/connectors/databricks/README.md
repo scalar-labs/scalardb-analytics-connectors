@@ -395,7 +395,7 @@ connection and never answers therefore fails after about 10 seconds, and
 one that completes the TLS handshake and never answers after 15 minutes.
 The connector will pass the connection timeout to the driver once the
 driver offers an option for it, requested from the ADBC Driver Foundry in
-TODO-LINK.
+[adbc-drivers/databricks#857](https://github.com/adbc-drivers/databricks/issues/857).
 
 A warehouse that accepts only the Statement Execution API and rejects the
 Thrift protocol, such as a real-time warehouse, cannot be read: the
