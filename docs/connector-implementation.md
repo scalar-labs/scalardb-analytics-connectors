@@ -682,6 +682,12 @@ gets our own:
 - Cancellation, timeouts, and cleanup follow
   [Cancellation and timeouts](connector-sdk.md#cancellation-and-timeouts)
   and [Cleanup](connector-sdk.md#cleanup).
+- A reader crate or source client that runs on tokio runs on a runtime the
+  access creates as its library state, sized for what the client spawns, and
+  each read starts with `ExecutionOutput::blocking` or
+  `ExecutionOutput::blocking_items` of `connector-sdk`'s `tokio` feature
+  rather than the connector's own bridge
+  ([Execution model](connector-sdk.md#execution-model)).
 
 ## Connector dependencies
 

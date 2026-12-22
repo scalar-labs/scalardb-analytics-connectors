@@ -233,7 +233,10 @@ DynamoDB itself has not been tested.
 `tests/mock` drives the connector through the SDK's runtime against a mock
 endpoint that the test serves over HTTP on a local port with canned DynamoDB
 responses, including the IAM denials, rejected credentials, and throttling
-that DynamoDB Local does not produce. It needs no container or network access.
+that DynamoDB Local does not produce. Its `cancel` tests call the connector's
+reads directly, below the runtime's own cancellation check, and check that a
+read pulled after a cancel returns no item and sends the endpoint no further
+request. It needs no container or network access.
 
 `tests/conformance` runs the SDK's connector conformance suite with this
 connector's fixture against DynamoDB Local, which it starts with Docker in
