@@ -533,6 +533,17 @@ names.
     result is rejected and the request without filters adopted; a complete
     result, which the test Connector gives only for a bare read, is read
     through the reader;
+  - results with remote work, from the test Connector's `remote_values`
+    table, which it plans as a SQL Connector plans: a complete pushdown of a
+    filter and a projection, read as its stream; a local filter over remote
+    columns in another order than the base schema's, including a column only
+    the local plan uses; an unsupported request followed by the request
+    without filters; a planning error that leaves the scan unplanned;
+  - a `pushPredicates` call that fails after accepting a predicate, which
+    leaves the builder's filters as they were (checked by the rows the scan
+    reads);
+  - the partition and reader factory, serialized as Spark sends them to
+    executors, read after the driver's catalog has closed;
   - the lowering of hand-built remote and local plans that the test
     Connector cannot produce: remote projections whose positions differ from
     the base schema's, renamed columns, local projections with expressions,
@@ -552,5 +563,42 @@ names.
 - **One JVM per test class**, because loading and initialization are once per
   process. The Gradle task sets both environment variables for the tests.
 
-To add a Spark release line, add it to `sparkLines` in `build.gradle.kts`. CI
-builds and tests every line in that map.
+Against the items of [Integration tests](../../docs/adapter-implementation.md#integration-tests):
+
+| Item | Coverage |
+| --- | --- |
+| Complete pushdown; read, projection, and filter offered as one region | `remote_values` cases: one request, run whole by the Connector, adopted without a local plan, its stream read as it is; and the end-to-end test |
+| Partial pushdown; Connector-introduced intermediate columns | `remote_values` cases with a filter left local over remote columns in their own order, and the test Connector's local projections and fully local fallback; the end-to-end test |
+| Unlowerable local plan, then another request adopted; unsupported results and errors | The test Connector's `unlowerable` table and `remote_values`' unsupported filter, each with Spark's read schema and filter as built; planning errors, which leave the scan unplanned |
+| Fully local fallback | Test Connector cases: one request, one partition, the reader returning only the rows its filter keeps |
+| Execution of the adopted remote execution | The reader reads the planned stream columns without planning again; one batch larger than Spark's batch size, a value of every Analytics type |
+| Native handle persistence | The partition and factory, serialized, read after the driver's catalog closed; in the end-to-end test, an executor in a JVM of its own |
+| The Spark rollback case | A failing `pushPredicates` call, from the initial state and after an earlier call |
+| Connector-introduced expressions | Hand-built local plans only: no Connector produces a local expression beyond the offered filter and column selections yet |
+| The first scan initializes the exact base `ReadRel` before later attempts | Not applicable: a scan makes its attempts in one call, each from the binding and base schema of the table's metadata |
+| Alternative join shapes | Out of scope: the adapter offers no join regions |
+
+The end-to-end test, [`test/e2e.sh`](test/e2e.sh), runs `spark-sql` of the
+open-source Spark distribution of a line, with the line's jar and the test
+library in a jar beside it, against the test Connector, as a user would:
+complete and partial pushdown with their plans, the fully local fallback, an
+unsupported request, values of several types, an aggregate, a join with a
+Spark table, the table list, a rejected write and DDL, the token redacted in
+`SET` and in no output or log, and a run whose executor is a JVM of its own,
+which initializes its own library. It needs neither a server nor Docker:
+
+```sh
+nix develop --command gradle :scalardb-analytics-connectors-spark:build
+nix develop --command sh -c 'adapters/spark/test/e2e.sh \
+  "$(adapters/spark/test/spark-distribution.sh 4.1 target/spark-distributions)" \
+  adapters/spark/build/libs/scalardb-analytics-connectors-spark-4.1_2.13.jar \
+  bindings/java/build/bundled-libraries'
+```
+
+[`test/spark-distribution.sh`](test/spark-distribution.sh) downloads the
+distribution of the line's release in `build.gradle.kts` from the Apache
+archive, about 0.55 GB, and checks it against the checksum it pins.
+
+To add a Spark release line, add it to `sparkLines` in `build.gradle.kts`, and
+its distribution's checksum to `test/spark-distribution.sh`. CI builds, tests,
+and runs the end-to-end test of every line in that map.
