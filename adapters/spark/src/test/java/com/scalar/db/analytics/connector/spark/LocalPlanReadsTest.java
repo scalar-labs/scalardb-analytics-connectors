@@ -1,5 +1,9 @@
 package com.scalar.db.analytics.connector.spark;
 
+import static com.scalar.db.analytics.connector.spark.ScanReads.read;
+import static com.scalar.db.analytics.connector.spark.ScanReads.readerRows;
+import static com.scalar.db.analytics.connector.spark.ScanReads.rows;
+import static com.scalar.db.analytics.connector.spark.ScanReads.scan;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -15,28 +19,17 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
-import org.apache.spark.sql.catalyst.InternalRow;
-import org.apache.spark.sql.connector.read.Batch;
-import org.apache.spark.sql.connector.read.InputPartition;
-import org.apache.spark.sql.connector.read.PartitionReader;
-import org.apache.spark.sql.execution.SparkPlan;
-import org.apache.spark.sql.execution.datasources.v2.BatchScanExec;
-import org.apache.spark.sql.types.CalendarIntervalType;
-import org.apache.spark.sql.types.DataType;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.util.ArrowUtils;
-import org.apache.spark.sql.vectorized.ColumnarBatch;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import scala.jdk.javaapi.CollectionConverters;
 
 /**
  * Partial pushdown and the fully local fallback through Spark, against the test Connector, in a JVM
@@ -65,60 +58,6 @@ class LocalPlanReadsTest {
   @AfterEach
   void everyReadIsClosed() {
     assertEquals(0, ArrowUtils.rootAllocator().getAllocatedMemory());
-  }
-
-  private static List<String> rows(Dataset<Row> query) {
-    return query.collectAsList().stream()
-        .map(row -> row.mkString("|"))
-        .collect(Collectors.toList());
-  }
-
-  /** The adapter's scan of a query, as Spark planned it. */
-  private static ConnectorScan scan(Dataset<Row> query) {
-    SparkPlan plan = query.queryExecution().sparkPlan();
-    for (SparkPlan leaf : CollectionConverters.asJava(plan.collectLeaves())) {
-      if (leaf instanceof BatchScanExec) {
-        return (ConnectorScan) ((BatchScanExec) leaf).scan();
-      }
-    }
-    throw new AssertionError("no scan in " + plan);
-  }
-
-  /** The rows the scan's reader returns, before Spark applies its filters, as text. */
-  private static List<String> readerRows(ConnectorScan scan) throws Exception {
-    Batch batch = scan.toBatch();
-    InputPartition[] partitions = batch.planInputPartitions();
-    assertEquals(1, partitions.length);
-    return read(batch.createReaderFactory(), partitions[0], scan.readSchema());
-  }
-
-  private static List<String> read(
-      org.apache.spark.sql.connector.read.PartitionReaderFactory factory,
-      InputPartition partition,
-      StructType schema)
-      throws Exception {
-    List<String> rows = new ArrayList<>();
-    try (PartitionReader<ColumnarBatch> reader = factory.createColumnarReader(partition)) {
-      while (reader.next()) {
-        ColumnarBatch batch = reader.get();
-        assertTrue(batch.numRows() > 0, "an empty batch");
-        for (int i = 0; i < batch.numRows(); i++) {
-          InternalRow row = batch.getRow(i);
-          List<String> values = new ArrayList<>();
-          for (int j = 0; j < schema.size(); j++) {
-            DataType type = schema.fields()[j].dataType();
-            // ColumnarBatchRow.get reads no interval; getInterval does.
-            Object value =
-                row.isNullAt(j)
-                    ? "null"
-                    : type instanceof CalendarIntervalType ? row.getInterval(j) : row.get(j, type);
-            values.add(String.valueOf(value));
-          }
-          rows.add(String.join("|", values));
-        }
-      }
-    }
-    return rows;
   }
 
   private static final String VALUE_COLUMNS =
