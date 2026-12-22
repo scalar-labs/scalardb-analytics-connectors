@@ -124,3 +124,44 @@ jobs:
       # tests the binding.
       - name: Build and test Spark adapter
         run: nix develop --command gradle :scalardb-analytics-connectors-spark:build --console=plain
+      # The end-to-end test runs spark-sql of the open-source Spark
+      # distribution of each line the build lists, about 0.55 GB each, which
+      # spark-distribution.sh downloads from the Apache archive and checks
+      # against its pinned checksum. The archives are cached by their releases;
+      # as for the Nix store, only main saves the cache, which pull requests
+      # restore.
+      - id: spark-lines
+        name: List Spark lines
+        run: |
+          sed -n 's/^ *"\([0-9.]*\)" to SparkLine("\([0-9.]*\)".*/\1 \2/p' adapters/spark/build.gradle.kts >"$RUNNER_TEMP/spark-lines"
+          echo "lines=$(cut -d ' ' -f 1 "$RUNNER_TEMP/spark-lines" | xargs)" >>"$GITHUB_OUTPUT"
+          echo "releases=$(cut -d ' ' -f 2 "$RUNNER_TEMP/spark-lines" | xargs | tr ' ' '-')" >>"$GITHUB_OUTPUT"
+      - id: spark-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/spark-distributions
+          key: spark-distributions-${{ steps.spark-lines.outputs.releases }}
+      - name: Download Spark distributions
+        env:
+          LINES: ${{ steps.spark-lines.outputs.lines }}
+        run: |
+          for line in $LINES; do
+            adapters/spark/test/spark-distribution.sh "$line" "$RUNNER_TEMP/spark-distributions"
+          done
+      - if: github.ref == 'refs/heads/main' && steps.spark-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/spark-distributions
+          key: ${{ steps.spark-cache.outputs.cache-primary-key }}
+      # Each line's jar, with the native libraries the build made for the
+      # tests, in spark-sql of that line, on the development shell's JDK.
+      - name: End-to-end test of Spark adapter
+        env:
+          LINES: ${{ steps.spark-lines.outputs.lines }}
+        run: |
+          for line in $LINES; do
+            nix develop --command adapters/spark/test/e2e.sh \
+              "$(adapters/spark/test/spark-distribution.sh "$line" "$RUNNER_TEMP/spark-distributions")" \
+              "adapters/spark/build/libs/scalardb-analytics-connectors-spark-${line}_2.13.jar" \
+              bindings/java/build/bundled-libraries
+          done

@@ -21,6 +21,7 @@
 //! | `break-connection-planning` | Planning fails with a broken connection |
 //! | `panic-planning` | Planning panics |
 //! | `unlowerable` | Returns 2 batches; a local filter is replaced by one comparing interval literals |
+//! | `remote_values` | As `values`, from the unlisted table `remote_values` of the same columns, with work planned remotely as a SQL Connector plans it: the filter, unless it compares a Float or Double column; then the projection, or, under a filter left local, the columns of scalar types the local plan uses, in reverse order. A remote filter on a Blob column is unsupported. The remote filter is not evaluated: the rows are always `values`' two |
 //! | anything else | Planning returns unsupported |
 //!
 //! A Data Source opened with the label `fail-open` fails to open with the
@@ -289,6 +290,9 @@ pub struct TestFacts {
     behavior: Option<Behavior>,
     /// Whether a local filter is replaced by one an adapter cannot lower.
     unlowerable: bool,
+    /// Whether the filter and the columns are read remotely where the test
+    /// Data Source can (`remote_values`).
+    remote: bool,
 }
 
 impl Planner<TestConnector> for TestPlanner {
@@ -310,6 +314,7 @@ impl Planner<TestConnector> for TestPlanner {
                 TestFacts {
                     behavior: Some(Behavior::Batches(1)),
                     unlowerable: false,
+                    remote: false,
                 },
             ));
         }
@@ -324,6 +329,17 @@ impl Planner<TestConnector> for TestPlanner {
                 TestFacts {
                     behavior: Some(Behavior::Batches(1)),
                     unlowerable: false,
+                    remote: false,
+                },
+            ));
+        }
+        if matches!(table_binding.components(), [.., name] if name == "remote_values") {
+            return Ok((
+                TableReference::new(names(&VALUES)).expect("fixture names are non-empty"),
+                TestFacts {
+                    behavior: Some(Behavior::Values),
+                    unlowerable: false,
+                    remote: true,
                 },
             ));
         }
@@ -333,6 +349,7 @@ impl Planner<TestConnector> for TestPlanner {
                 TestFacts {
                     behavior: Some(Behavior::Batches(2)),
                     unlowerable: true,
+                    remote: false,
                 },
             ));
         }
@@ -381,6 +398,7 @@ impl Planner<TestConnector> for TestPlanner {
             TestFacts {
                 behavior,
                 unlowerable: false,
+                remote: false,
             },
         ))
     }
@@ -388,6 +406,8 @@ impl Planner<TestConnector> for TestPlanner {
     fn rewrite_rules() -> RewriteRuleSet<TestFacts> {
         let mut rules = RewriteRuleSet::new();
         rules.push(UnlowerableLocalFilter);
+        rules.push(RemoteFilter);
+        rules.push(RemoteColumns);
         rules
     }
 
@@ -396,6 +416,15 @@ impl Planner<TestConnector> for TestPlanner {
         facts: &TestFacts,
     ) -> Result<ExecutableQueryResult<TestQuery>, PlanningError> {
         Ok(match &facts.behavior {
+            Some(_) if facts.remote && compares_binary_remotely(remote_plan) => {
+                ExecutableQueryResult::Unsupported {
+                    reason: "the test Data Source compares no binary values remotely".to_owned(),
+                }
+            }
+            Some(behavior) if facts.remote => ExecutableQueryResult::Executable(TestQuery {
+                behavior: *behavior,
+                schema: remote_plan.output_schema().to_arrow(),
+            }),
             Some(behavior) if matches!(remote_plan.relation(), LogicalRelation::Read { .. }) => {
                 ExecutableQueryResult::Executable(TestQuery {
                     behavior: *behavior,
@@ -471,6 +500,316 @@ impl RewriteRule<TestFacts> for UnlowerableLocalFilter {
             .clone()
             .with_root(relation, local.output_names().to_vec());
         Ok(QueryPlan::new(plan.remote_plan().clone(), Some(local_plan)))
+    }
+}
+
+/// Moves the offered filter into the remote plan for `remote_values`, unless
+/// it compares a Float or Double column, as a SQL Connector moves a filter its
+/// Data Source can run. It exists to test adapters' complete pushdown and
+/// their local plans over a remote output other than the base schema.
+struct RemoteFilter;
+
+impl RewriteRule<TestFacts> for RemoteFilter {
+    fn id(&self) -> &'static str {
+        "test.remote-filter"
+    }
+
+    fn rewrite(
+        &self,
+        plan: QueryPlan,
+        context: RewriteContext<'_, TestFacts>,
+    ) -> Result<QueryPlan, PlanningError> {
+        let Some(local) = plan.local_plan().filter(|_| context.metadata.remote) else {
+            return Ok(plan);
+        };
+        let remote = plan.remote_plan();
+        let (project, filter) = match local.relation() {
+            LogicalRelation::Project {
+                input,
+                expressions,
+                output_mapping,
+            } => (Some((expressions, output_mapping)), input.as_ref()),
+            relation => (None, relation),
+        };
+        let LogicalRelation::Filter { input, condition } = filter else {
+            return Ok(plan);
+        };
+        let LogicalRelation::RemoteResult { output_schema, .. } = input.as_ref() else {
+            return Ok(plan);
+        };
+        let mut positions = Vec::new();
+        field_positions(condition, &mut positions);
+        if !matches!(remote.relation(), LogicalRelation::Read { .. })
+            || positions.iter().any(|position| {
+                matches!(
+                    output_schema.fields()[*position].data_type(),
+                    AnalyticsType::Float | AnalyticsType::Double
+                )
+            })
+        {
+            return Ok(plan);
+        }
+        let output_names = match project {
+            Some(_) => remote.output_names(),
+            None => local.output_names(),
+        };
+        let remote_plan = remote.clone().with_root(
+            LogicalRelation::Filter {
+                input: Box::new(remote.relation().clone()),
+                condition: condition.clone(),
+            },
+            output_names.to_vec(),
+        );
+        let local_plan = project.map(|(expressions, output_mapping)| {
+            local.clone().with_root(
+                LogicalRelation::Project {
+                    input: input.clone(),
+                    expressions: expressions.clone(),
+                    output_mapping: output_mapping.clone(),
+                },
+                local.output_names().to_vec(),
+            )
+        });
+        Ok(QueryPlan::new(remote_plan, local_plan))
+    }
+}
+
+/// Moves the columns into the remote plan for `remote_values`: a local
+/// projection that is all the local work left moves whole, which completes
+/// the pushdown. Under a local filter, the remote plan projects the columns
+/// the local plan uses, in reverse order of the base schema, and the local
+/// plan's references are remapped to them; this happens only when every such
+/// column has a scalar type, whose Substrait schema has one name. It exists to
+/// test adapters' local plans over a remote output whose positions and order
+/// differ from the base schema's, with a column only the local filter uses.
+struct RemoteColumns;
+
+impl RewriteRule<TestFacts> for RemoteColumns {
+    fn id(&self) -> &'static str {
+        "test.remote-columns"
+    }
+
+    fn rewrite(
+        &self,
+        plan: QueryPlan,
+        context: RewriteContext<'_, TestFacts>,
+    ) -> Result<QueryPlan, PlanningError> {
+        let Some(local) = plan.local_plan().filter(|_| context.metadata.remote) else {
+            return Ok(plan);
+        };
+        let LogicalRelation::Project {
+            input,
+            expressions,
+            output_mapping,
+        } = local.relation()
+        else {
+            return Ok(plan);
+        };
+        let remote = plan.remote_plan();
+        let (leaf, condition) = match input.as_ref() {
+            LogicalRelation::Filter { input, condition } => (input.as_ref(), Some(condition)),
+            relation => (relation, None),
+        };
+        let LogicalRelation::RemoteResult { output_schema, .. } = leaf else {
+            return Ok(plan);
+        };
+        let Some(condition) = condition else {
+            let remote_plan = remote.clone().with_root(
+                LogicalRelation::Project {
+                    input: Box::new(remote.relation().clone()),
+                    expressions: expressions.clone(),
+                    output_mapping: output_mapping.clone(),
+                },
+                local.output_names().to_vec(),
+            );
+            return Ok(QueryPlan::new(remote_plan, None));
+        };
+        let LogicalRelation::Read {
+            substrait_schema, ..
+        } = remote.relation()
+        else {
+            return Ok(plan);
+        };
+        let fields = output_schema.fields();
+        let width = fields.len();
+        let mut used = Vec::new();
+        field_positions(condition, &mut used);
+        for expression in expressions {
+            field_positions(expression, &mut used);
+        }
+        used.extend(
+            output_mapping
+                .iter()
+                .filter_map(|position| usize::try_from(*position).ok())
+                .filter(|position| *position < width),
+        );
+        used.sort_unstable();
+        used.dedup();
+        used.reverse();
+        let Some(base_types) = substrait_schema.r#struct.as_ref() else {
+            return Ok(plan);
+        };
+        if used.iter().any(|position| {
+            matches!(
+                fields[*position].data_type(),
+                AnalyticsType::Array(_) | AnalyticsType::Map(_) | AnalyticsType::Struct(_)
+            )
+        }) {
+            return Ok(plan);
+        }
+        let names: Vec<String> = used
+            .iter()
+            .map(|position| fields[*position].name().to_owned())
+            .collect();
+        let remote_plan = remote.clone().with_root(
+            LogicalRelation::Project {
+                input: Box::new(remote.relation().clone()),
+                expressions: used
+                    .iter()
+                    .map(|position| LogicalExpression {
+                        data_type: fields[*position].data_type().clone(),
+                        nullable: fields[*position].is_nullable(),
+                        kind: LogicalExpressionKind::Field {
+                            position: *position,
+                        },
+                    })
+                    .collect(),
+                output_mapping: (width..width + used.len())
+                    .map(|position| i32::try_from(position).expect("a schema fits i32"))
+                    .collect(),
+            },
+            names.clone(),
+        );
+        let remote_result = LogicalRelation::RemoteResult {
+            substrait_schema: substrait::proto::NamedStruct {
+                names,
+                r#struct: Some(substrait::proto::r#type::Struct {
+                    types: used
+                        .iter()
+                        .map(|position| base_types.types[*position].clone())
+                        .collect(),
+                    ..base_types.clone()
+                }),
+            },
+            output_schema: remote_plan.output_schema().clone(),
+        };
+        let remap = |position: usize| {
+            used.iter()
+                .position(|used| *used == position)
+                .expect("every referenced column is read remotely")
+        };
+        let local_relation = LogicalRelation::Project {
+            input: Box::new(LogicalRelation::Filter {
+                input: Box::new(remote_result),
+                condition: remap_fields(condition, &remap),
+            }),
+            expressions: expressions
+                .iter()
+                .map(|expression| remap_fields(expression, &remap))
+                .collect(),
+            output_mapping: output_mapping
+                .iter()
+                .map(|position| {
+                    let position = usize::try_from(*position).expect("a validated emit");
+                    let mapped = if position < width {
+                        remap(position)
+                    } else {
+                        position - width + used.len()
+                    };
+                    i32::try_from(mapped).expect("a schema fits i32")
+                })
+                .collect(),
+        };
+        let local_plan = local
+            .clone()
+            .with_root(local_relation, local.output_names().to_vec());
+        Ok(QueryPlan::new(remote_plan, Some(local_plan)))
+    }
+}
+
+/// Appends the input positions an expression references.
+fn field_positions(expression: &LogicalExpression, positions: &mut Vec<usize>) {
+    match &expression.kind {
+        LogicalExpressionKind::Field { position } => positions.push(*position),
+        LogicalExpressionKind::Literal(_) => {}
+        LogicalExpressionKind::Unary { operand, .. } => field_positions(operand, positions),
+        LogicalExpressionKind::Binary { left, right, .. } => {
+            field_positions(left, positions);
+            field_positions(right, positions);
+        }
+        LogicalExpressionKind::UnsupportedScalarFunction { arguments, .. } => {
+            for argument in arguments {
+                field_positions(argument, positions);
+            }
+        }
+    }
+}
+
+/// Returns an expression whose input positions `remap` replaces.
+fn remap_fields(
+    expression: &LogicalExpression,
+    remap: &impl Fn(usize) -> usize,
+) -> LogicalExpression {
+    let kind = match &expression.kind {
+        LogicalExpressionKind::Field { position } => LogicalExpressionKind::Field {
+            position: remap(*position),
+        },
+        LogicalExpressionKind::Literal(value) => LogicalExpressionKind::Literal(value.clone()),
+        LogicalExpressionKind::Unary { operator, operand } => LogicalExpressionKind::Unary {
+            operator: *operator,
+            operand: Box::new(remap_fields(operand, remap)),
+        },
+        LogicalExpressionKind::Binary {
+            operator,
+            left,
+            right,
+        } => LogicalExpressionKind::Binary {
+            operator: *operator,
+            left: Box::new(remap_fields(left, remap)),
+            right: Box::new(remap_fields(right, remap)),
+        },
+        LogicalExpressionKind::UnsupportedScalarFunction {
+            uri,
+            name,
+            arguments,
+        } => LogicalExpressionKind::UnsupportedScalarFunction {
+            uri: uri.clone(),
+            name: name.clone(),
+            arguments: arguments
+                .iter()
+                .map(|argument| remap_fields(argument, remap))
+                .collect(),
+        },
+    };
+    LogicalExpression {
+        data_type: expression.data_type.clone(),
+        nullable: expression.nullable,
+        kind,
+    }
+}
+
+/// Whether a remote plan's filter compares a Blob column, which the test
+/// Data Source of `remote_values` cannot run.
+fn compares_binary_remotely(remote_plan: &LogicalPlan) -> bool {
+    let mut relation = remote_plan.relation();
+    loop {
+        match relation {
+            LogicalRelation::Project { input, .. } => relation = input,
+            LogicalRelation::Filter { input, condition } => {
+                let LogicalRelation::Read { base_schema, .. } = input.as_ref() else {
+                    return false;
+                };
+                let mut positions = Vec::new();
+                field_positions(condition, &mut positions);
+                return positions.iter().any(|position| {
+                    matches!(
+                        base_schema.fields()[*position].data_type(),
+                        AnalyticsType::Blob
+                    )
+                });
+            }
+            LogicalRelation::Read { .. } | LogicalRelation::RemoteResult { .. } => return false,
+        }
     }
 }
 
@@ -1268,7 +1607,7 @@ impl Catalog<TestConnector> for TestCatalog {
                         "order_view" => read(TestFixture::OrderView),
                         "events" => read(TestFixture::Events),
                         "reads" => read(TestFixture::Reads),
-                        "values" => read(TestFixture::Values),
+                        "values" | "remote_values" => read(TestFixture::Values),
                         "secret" => TableRecord::PermissionDenied {
                             table: table.clone(),
                             reason: "permission denied for the table".to_owned(),
