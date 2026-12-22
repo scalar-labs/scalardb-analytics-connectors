@@ -53,6 +53,7 @@ cd scalardb-analytics-connectors-<version>-<platform>
 | --- | --- |
 | `lib/` | The connector API library, which contains every connector built for your platform, and the native libraries it links. Dependencies whose licenses allow it are included; `bin/fetch-dependencies` fetches the others. |
 | `duckdb/` | The DuckDB v1.5.6 loadable extension, which finds `../lib` |
+| `spark/` | The Spark adapter's jar for each Spark line, which carries the native libraries of every platform ([Using with Spark](./spark.md#getting-the-jar)) |
 | `adbc-drivers/` | The ADBC drivers that ship, with their manifests |
 | `odbc-drivers/` | The ODBC drivers, each in its own directory with the libraries it needs beyond the system |
 | `downloads/` | A manifest for each dependency the package may not carry |

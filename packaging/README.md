@@ -7,7 +7,9 @@ platform that works wherever it is unpacked.
 | File | Role |
 | --- | --- |
 | `dependencies.json` | The dependencies the connectors ship and the DuckDB extension is built with |
-| `package.sh` | Builds the package of the running platform from that declaration |
+| `package.sh` | Builds the package of the running platform from that declaration, without the Spark adapter's jars, and that platform's native libraries for the jars |
+| `spark-jars.sh` | Assembles the Spark adapter's jars from every platform's native libraries ([Spark adapter jars](#spark-adapter-jars)) |
+| `add-spark-jars.sh` | Adds those jars to a platform's package |
 | `fetch-dependencies` | Goes into the package's `bin/`: fetches the dependencies the package may not carry, as their manifests in `downloads/` describe ([Delivery](#delivery)) |
 | `linux/package.sh` | Runs `package.sh` for Linux in the pinned manylinux_2_28 image with Docker |
 | `linux/build.sh` | Prepares the manylinux container and runs `package.sh` in it |
@@ -16,6 +18,8 @@ platform that works wherever it is unpacked.
 | `test/run-check.sh` | Checks a package on its platform, as CI does: downloads the pinned DuckDB CLI and JDBC driver and runs `test/check-package.sh` |
 | `test/check-package.sh` | Checks an unpacked package: binary references, the extension loaded through DuckDB's JDBC driver, the DuckDB e2e, with `bin/fetch-dependencies`, showing the licenses and fetching each dependency, and each connector's package test |
 | `test/LoadExtension.java` | Loads the packaged extension through DuckDB's JDBC driver, for `test/check-package.sh` |
+| `test/check-spark-jars.sh` | Checks the Spark adapter's jars of an unpacked package on its platform, for `test/check-package.sh` ([Spark adapter jars](#spark-adapter-jars)) |
+| `test/LoadSparkJar.java` | Loads a jar's connector library through the Java binding on the JVM, for `test/check-spark-jars.sh` |
 | `about.toml`, `about.hbs` | cargo-about configuration and template for the Rust crates' license texts |
 
 ## What ships
@@ -136,6 +140,64 @@ built from, which its release holds beside the artifacts
 The versions are those built into the shipped binary, so they are read again
 whenever the entry's version changes: for a driver built from Go, from the
 module build information the binary embeds (`go version -m <library>`).
+
+## Spark adapter jars
+
+The package carries the Spark adapter's release jar for each Spark line in
+`spark/`, `scalardb-analytics-connectors-spark-<line>_2.13-<version>.jar`.
+Each jar carries both native libraries of every platform, `libconnector_api`
+and the Java binding's JNI library `libconnector_api_jni`, so that one jar
+works on every node of a cluster whatever its platform. Every platform's
+package carries the same jars, byte for byte.
+
+Since a jar needs the libraries of all platforms, the package is finished in
+three steps, as `.github/workflows/package.yml` runs them:
+
+1. `package.sh`, on each platform, builds the package without `spark/`, and
+   writes the platform's two libraries for the jars, finished as `lib/`'s
+   (on macOS, the system's libiconv and an ad-hoc signature), with the
+   license texts of the Rust crates built into each, to
+   `target/dist/spark-natives/<os>-<arch>/`, named as the binding names the
+   platform: `linux-x86_64`, `linux-aarch64`, `osx-aarch64`.
+2. `spark-jars.sh <natives> <output>`, once, with those three directories in
+   `<natives>`: runs the adapter's `releaseJars`
+   ([Release jars](../adapters/spark/README.md#release-jars)), which fails
+   unless every platform's two libraries, of its architecture, and their
+   license texts are there. It runs in the flake's `spark-package` shell.
+3. `add-spark-jars.sh <package .tgz> <jars>`, on each platform: puts the jars
+   in `spark/` and the license texts each carries in
+   `LICENSES/spark/<jar>/`, rewriting the package. The package is then
+   checked on its platform.
+
+The binding extracts each library of a jar to a directory of its own, so the
+jar's `libconnector_api` cannot find a library beside it. It is therefore
+built with the shipping connectors that link no library of `lib/`: a
+connector with a `prebuilt` dependency placed in `lib/` is left out, as
+`sqlserver-odbc` is, which links unixODBC. A Spark application reaches such a
+connector through the package's `lib/libconnector_api`, which the adapter
+opens when `spark.scalardb.analytics.connectors.libraryFile` names it. Where
+no connector is left out, as on macOS, the jar's library is `lib/`'s.
+
+`test/check-spark-jars.sh` checks on each platform that `spark/` holds one
+jar per line of the package's version; that each carries exactly both
+libraries of each platform, each of its architecture, the same in every jar;
+that nothing of the tests is in them (the test Connector, test classes,
+JUnit); their license texts; that the libraries load only system libraries
+(on Linux, both Linux platforms' need no glibc newer than 2.28; on macOS, no
+macOS newer than `lib/`'s library); and that the binding, on the JVM with the
+jar alone on its classpath, loads and initializes the jar's library of the
+running platform, with the package's version and connectors.
+
+To build a package with the jars on one machine, the other platforms'
+libraries are needed: take them from a CI run's `spark-natives-<platform>`
+artifacts.
+
+```sh
+nix develop .#package --command packaging/package.sh
+# target/dist/spark-natives/ now holds this platform's; add the others' beside it
+nix develop .#spark-package --command packaging/spark-jars.sh target/dist/spark-natives target/spark-jars
+packaging/add-spark-jars.sh target/dist/scalardb-analytics-connectors-<version>-<platform>.tgz target/spark-jars
+```
 
 ## Adding a connector
 

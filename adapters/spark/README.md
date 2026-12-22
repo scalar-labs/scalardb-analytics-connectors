@@ -451,13 +451,26 @@ The jar carries the adapter's classes, the binding's classes, and:
   are under `META-INF/third-party/arrow-c-data/`. Spark provides the rest of
   Arrow.
 
-The binding
-always extracts its JNI library, `libconnector_api_jni`, from the jar. The
-platform libraries (`linux_amd64`, `linux_arm64`, `osx_arm64`) are added to
-the jar by the distribution package's build
-([#69](https://github.com/scalar-labs/scalardb-analytics-connectors/issues/69)),
-which builds them for every platform. Until then, the jar can load only on a
-classpath that also holds the libraries, as in the tests.
+The development jar of the build carries no native library. The release jar
+of each line, which the distribution package ships in `spark/`, also carries
+both native libraries of each platform, `linux_amd64`, `linux_arm64`, and
+`osx_arm64`, as the binding's resources
+`com/scalar/db/analytics/connector/native/<platform>/<file>`
+([Release jars](#release-jars)):
+
+- `libconnector_api_jni`, which the binding always extracts from the jar;
+- `libconnector_api`, which the binding extracts unless `libraryFile` names
+  another file. It has the package's connectors except those that link a
+  library of the package's `lib/`, because the binding extracts each library
+  to a directory of its own, where it finds nothing beside it: on Linux, it
+  has no SQL Server through ODBC connector, which links unixODBC. To use that
+  connector, set `libraryFile` to the package's `lib/libconnector_api.so`, and
+  `odbcDriverDirectory` to its `odbc-drivers`. On macOS it is the package's
+  `lib/libconnector_api.dylib`.
+
+The license texts of the Rust crates built into each platform's libraries are
+under `META-INF/third-party/native/<platform>/`, with those of protobuf and
+Substrait under `META-INF/third-party/`.
 
 ## Building and testing
 
@@ -476,8 +489,41 @@ nix develop --command gradle :scalardb-analytics-connectors-spark:build
   `spark-sql_2.13` of that line, which is `compileOnly` because a cluster
   provides Spark, Scala, and SLF4J.
 - Each line gets a jar, `build/libs/scalardb-analytics-connectors-spark-<line>_2.13.jar`,
-  and a test task, `testSpark40` or `testSpark41`.
+  and a test task, `testSpark40` or `testSpark41`. The jar carries no native
+  library; the tests put the host's on the classpath.
 - The development shell registers the Java 17 toolchain with Gradle.
+
+### Release jars
+
+`releaseJars` builds each line's release jar,
+`build/release/scalardb-analytics-connectors-spark-<line>_2.13-<version>.jar`,
+with the repository's version (`[workspace.package]` in `Cargo.toml`) in its
+name and manifest. It is the line's jar with the native libraries of every
+platform, which the distribution package's build makes on each platform
+([Packaging](../../packaging/README.md#spark-adapter-jars)), and their license
+texts. The project property `nativeLibraries` names their directory, one
+subdirectory per platform as the binding names it:
+
+```text
+<nativeLibraries>/linux-x86_64/   libconnector_api.so, libconnector_api_jni.so,
+<nativeLibraries>/linux-aarch64/  rust-crates.txt, rust-crates-jni.txt
+<nativeLibraries>/osx-aarch64/    libconnector_api.dylib, libconnector_api_jni.dylib,
+                                  rust-crates.txt, rust-crates-jni.txt
+```
+
+- The task fails unless the directory holds exactly these files, each library
+  a shared library of its platform's format and architecture, read from its
+  header. It never takes a library from the tests' `target/test-library`.
+- It also needs `SUBSTRAIT_PROTO_DIR` and `PROTOBUF_LICENSE_FILE`, which the
+  development shell and its `spark-package` shell set, for the license texts
+  of Substrait and protobuf. protobuf-java must be of the release of the
+  prebuilt protobuf that `packaging/dependencies.json` declares.
+- Entries are sorted and carry no timestamps, so the same inputs make the
+  same jar.
+- `build` and the tests never build a release jar, so they need only the
+  host's test libraries.
+
+`packaging/spark-jars.sh` runs it for the distribution package.
 
 The tests run Spark in local mode inside the test JVM, with the JVM options
 that Spark's launcher passes on Java 17. They need no Docker. They compile and
@@ -579,21 +625,35 @@ Against the items of [Integration tests](../../docs/adapter-implementation.md#in
 | Alternative join shapes | Out of scope: the adapter offers no join regions |
 
 The end-to-end test, [`test/e2e.sh`](test/e2e.sh), runs `spark-sql` of the
-open-source Spark distribution of a line, with the line's jar and the test
-library in a jar beside it, against the test Connector, as a user would:
-complete and partial pushdown with their plans, the fully local fallback, an
-unsupported request, values of several types, an aggregate, a join with a
-Spark table, the table list, a rejected write and DDL, the token redacted in
-`SET` and in no output or log, and a run whose executor is a JVM of its own,
-which initializes its own library. It needs neither a server nor Docker:
+open-source Spark distribution of a line against the test Connector, as a user
+would: complete and partial pushdown with their plans, the fully local
+fallback, an unsupported request, values of several types, an aggregate, a
+join with a Spark table, the table list, a rejected write and DDL, the token
+redacted in `SET` and in no output or log, and a run whose executor is a JVM of
+its own, which initializes its own library. It needs neither a server nor
+Docker. It runs either jar:
 
-```sh
-nix develop --command gradle :scalardb-analytics-connectors-spark:build
-nix develop --command sh -c 'adapters/spark/test/e2e.sh \
-  "$(adapters/spark/test/spark-distribution.sh 4.1 target/spark-distributions)" \
-  adapters/spark/build/libs/scalardb-analytics-connectors-spark-4.1_2.13.jar \
-  bindings/java/build/bundled-libraries'
-```
+- the development jar, with the libraries the binding's build made for its
+  tests, packed into a jar beside it, as CI runs it after the build:
+
+  ```sh
+  nix develop --command gradle :scalardb-analytics-connectors-spark:build
+  nix develop --command sh -c 'adapters/spark/test/e2e.sh \
+    "$(adapters/spark/test/spark-distribution.sh 4.1 target/spark-distributions)" \
+    adapters/spark/build/libs/scalardb-analytics-connectors-spark-4.1_2.13.jar \
+    bindings/java/build/bundled-libraries'
+  ```
+
+- the release jar as the package ships it, alone on the classpath, with its
+  own JNI library and the test library as `libraryFile`, since the jar's
+  library has no test Connector:
+
+  ```sh
+  nix develop --command sh -c 'cargo build-test-library && adapters/spark/test/e2e.sh \
+    "$(adapters/spark/test/spark-distribution.sh 4.1 target/spark-distributions)" \
+    <package>/spark/scalardb-analytics-connectors-spark-4.1_2.13-<version>.jar \
+    target/test-library/debug/libconnector_api.dylib'
+  ```
 
 [`test/spark-distribution.sh`](test/spark-distribution.sh) downloads the
 distribution of the line's release in `build.gradle.kts` from the Apache

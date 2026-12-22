@@ -95,6 +95,10 @@
           duckdb = pkgs.callPackage ./nix/duckdb.nix { };
           substraitProto = pkgs.callPackage ./nix/substrait-proto.nix { };
           protobuf = prebuilt "protobuf";
+          # The license of that protobuf release, whose protobuf-java the
+          # Spark adapter's release jars carry relocated; its Maven artifact
+          # carries no license text.
+          protobufLicense = "${protobuf}/LICENSES/protobuf/LICENSE";
           # The Salesforce CLI, with which the Salesforce connector's org
           # tests prepare their org.
           salesforceCli = pkgs.callPackage ./nix/salesforce-cli.nix { };
@@ -209,6 +213,11 @@
                 name = "JAVA_HOME";
                 value = "${gradle.jdk}";
               }
+              # For the Spark adapter's release jars.
+              {
+                name = "PROTOBUF_LICENSE_FILE";
+                value = protobufLicense;
+              }
             ];
             packages = [
               rustToolchain
@@ -245,6 +254,17 @@
               pkgs.jq
               pkgs.unzip
             ] ++ pkgs.lib.optionals pkgs.stdenv.isDarwin [ pkgs.libiconv ];
+          };
+
+          # What the Spark adapter's release jars (packaging/spark-jars.sh)
+          # need, without the Rust and C++ toolchains: they take the native
+          # libraries each platform's package build made.
+          devShells.spark-package = pkgs.mkShellNoCC {
+            name = "scalardb-analytics-connectors-spark-package";
+            packages = [ gradle ];
+            JAVA_HOME = "${gradle.jdk}";
+            SUBSTRAIT_PROTO_DIR = "${substraitProto}/proto";
+            PROTOBUF_LICENSE_FILE = protobufLicense;
           };
 
           # What the documentation site (site/) needs to build.

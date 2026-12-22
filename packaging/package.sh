@@ -22,7 +22,22 @@
 #   LICENSES/      the license texts of everything shipped, and where to
 #                  obtain the source code a license requires to be available
 #
-# A directory is present when a shipped connector uses it.
+# A directory is present when a shipped connector uses it. The Spark adapter's
+# jars, spark/, carry the native libraries of every platform, so they are
+# assembled once all platforms are built (packaging/spark-jars.sh) and added
+# to each platform's package by packaging/add-spark-jars.sh. For them, this
+# script also writes the platform's two native libraries of the jars, in the
+# Java binding's resource directory of the platform:
+#
+#   target/dist/spark-natives/<os>-<arch>/
+#     libconnector_api.<so|dylib>       the connector API library, with the
+#                                       shipping connectors that link no library
+#                                       of lib/: extracted from a jar on its own,
+#                                       it finds nothing beside it
+#     libconnector_api_jni.<so|dylib>   the binding's JNI library
+#     rust-crates.txt, rust-crates-jni.txt
+#                                       the license texts of the Rust crates
+#                                       built into each
 #
 # The library is built with every connector feature of connector-api.
 # packaging/dependencies.json declares the dependencies those connectors ship
@@ -46,10 +61,12 @@ output=$root/target/dist
 mkdir -p "$output"
 declaration=$root/packaging/dependencies.json
 
+# The platform, and its directory in the Java binding's resources
+# (BundledLibrary.platform()).
 case "$(uname -s)-$(uname -m)" in
-Darwin-arm64) platform=osx_arm64 suffix=dylib ;;
-Linux-x86_64) platform=linux_amd64 suffix=so ;;
-Linux-aarch64) platform=linux_arm64 suffix=so ;;
+Darwin-arm64) platform=osx_arm64 suffix=dylib resources=osx-aarch64 ;;
+Linux-x86_64) platform=linux_amd64 suffix=so resources=linux-x86_64 ;;
+Linux-aarch64) platform=linux_arm64 suffix=so resources=linux-aarch64 ;;
 *) echo "no distribution package is defined for $(uname -s) $(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -252,22 +269,72 @@ if [ -d "$stage/downloads" ]; then
 	cp "$root/packaging/fetch-dependencies" "$stage/bin/"
 fi
 
-# The connector API library, linked against the native libraries shipped
-# above, such as the ODBC driver manager.
+# On macOS, makes a library built here load on a host without Nix and names
+# it by its file name: the Nix toolchain links its own libiconv, and the
+# system's has the same ABI. The ad-hoc signature, which Apple silicon
+# requires, is made last, over the changed file.
+finish_library() {
+	if [ "$platform" = osx_arm64 ]; then
+		for iconv in $(otool -L "$1" | awk '/\/nix\/store\/.*libiconv/ { print $1 }'); do
+			install_name_tool -change "$iconv" /usr/lib/libiconv.2.dylib "$1"
+		done
+		install_name_tool -id "@rpath/$(basename "$1")" "$1"
+		codesign --force --sign - "$1"
+	fi
+}
+
+# Writes the license texts of the Rust crates built into a crate's library,
+# with the given features, to a file.
+rust_licenses() {
+	cargo about generate --manifest-path "$root/crates/$1/Cargo.toml" \
+		--features "$2" --config "$root/packaging/about.toml" \
+		--output-file "$3" "$root/packaging/about.hbs"
+}
+
 search=$libraries
 if [ -n "${LIBRARY_PATH:-}" ]; then
 	search="${search:+$search:}$LIBRARY_PATH"
 fi
+library=$target/release/libconnector_api.$suffix
+
+# The Spark adapter jars' native libraries. The binding extracts each library
+# of a jar to a directory of its own, so the jar's connector API library is
+# built without the connectors that link a library the package ships in lib/
+# (a `prebuilt` dependency placed there), such as sqlserver-odbc through
+# unixODBC; a Spark application reaches those through the package's lib/
+# (`spark.scalardb.analytics.connectors.libraryFile`). It is built before the
+# package's library, so that the file the DuckDB extension links below is the
+# package's.
+jar_features=$(jq -r --arg features "$features" '
+	. as $declaration
+	| [$features | split(",")[] | select(. as $feature
+		| ($declaration.connectors[$feature].dependencies // [])
+		| any(. as $dependency | $declaration.dependencies[$dependency]
+			| .kind == "prebuilt" and (.directory // "lib") == "lib" and (.lib | length) > 0)
+		| not)]
+	| join(",")' "$declaration")
+natives=$output/spark-natives/$resources
+rm -rf "$natives"
+mkdir -p "$natives"
+if [ "$jar_features" != "$features" ]; then
+	cargo build --release --manifest-path "$root/Cargo.toml" -p connector-api --features "$jar_features"
+	cp "$library" "$natives/"
+	finish_library "$natives/libconnector_api.$suffix"
+fi
+cargo build --release --manifest-path "$root/Cargo.toml" -p connector-api-jni
+cp "$target/release/libconnector_api_jni.$suffix" "$natives/"
+finish_library "$natives/libconnector_api_jni.$suffix"
+rust_licenses connector-api "$jar_features" "$natives/rust-crates.txt"
+rust_licenses connector-api-jni "" "$natives/rust-crates-jni.txt"
+
+# The connector API library, linked against the native libraries shipped
+# above, such as the ODBC driver manager.
 LIBRARY_PATH=$search \
 	cargo build --release --manifest-path "$root/Cargo.toml" -p connector-api --features "$features"
-library=$target/release/libconnector_api.$suffix
 cp "$library" "$stage/lib/"
-if [ "$platform" = osx_arm64 ]; then
-	# The Nix toolchain links its own libiconv; the system's has the same ABI.
-	for iconv in $(otool -L "$stage/lib/libconnector_api.dylib" | awk '/\/nix\/store\/.*libiconv/ { print $1 }'); do
-		install_name_tool -change "$iconv" /usr/lib/libiconv.2.dylib "$stage/lib/libconnector_api.dylib"
-	done
-	codesign --force --sign - "$stage/lib/libconnector_api.dylib"
+finish_library "$stage/lib/libconnector_api.$suffix"
+if [ "$jar_features" = "$features" ]; then
+	cp "$stage/lib/libconnector_api.$suffix" "$natives/"
 fi
 cp "$root/crates/connector-api/include/scalardb_analytics_connector.h" "$stage/include/"
 
@@ -287,9 +354,7 @@ cp "$root/LICENSE" "$stage/LICENSES/scalardb-analytics-connectors.txt"
 for source in duckdb substrait; do
 	cp "$work/duckdb/_deps/$source-src/LICENSE" "$stage/LICENSES/$source.txt"
 done
-cargo about generate --manifest-path "$root/crates/connector-api/Cargo.toml" \
-	--features "$features" --config "$root/packaging/about.toml" \
-	--output-file "$stage/LICENSES/rust-crates.txt" "$root/packaging/about.hbs"
+rust_licenses connector-api "$features" "$stage/LICENSES/rust-crates.txt"
 
 tar -C "$work" -czf "$output/$name.tgz" "$name"
 echo "$output/$name.tgz"

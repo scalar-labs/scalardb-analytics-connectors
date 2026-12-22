@@ -27,46 +27,45 @@ and 4.1.4. Spark 4 is published for Scala 2.13 only, so each jar is for Scala
 
 ## Getting the jar
 
-The distribution package does not carry the Spark adapter yet. Build it from
-the repository, in its development shell:
-
-```sh
-nix develop --command gradle :scalardb-analytics-connectors-spark:build
-```
+The [distribution package](./getting-started.md#install-the-package)
+carries the jar of each Spark line in `spark/`:
 
 | Spark line | Jar |
 | --- | --- |
-| 4.0 | `adapters/spark/build/libs/scalardb-analytics-connectors-spark-4.0_2.13.jar` |
-| 4.1 | `adapters/spark/build/libs/scalardb-analytics-connectors-spark-4.1_2.13.jar` |
+| 4.0 | `spark/scalardb-analytics-connectors-spark-4.0_2.13-<version>.jar` |
+| 4.1 | `spark/scalardb-analytics-connectors-spark-4.1_2.13-<version>.jar` |
 
-Use the jar of the Spark line your cluster runs. It carries the adapter and
-the Java binding of the connector API library. Spark, Scala, and SLF4J are not
-in it, because the cluster provides them.
+Use the jar of the Spark line your cluster runs. It carries the adapter, the
+Java binding of the connector API library, and the native libraries for
+`linux_amd64`, `linux_arm64`, and `osx_arm64`, so the same jar works on every
+node whatever its platform, and the package of any platform carries the same
+jars. Spark, Scala, and SLF4J are not in it, because the cluster provides
+them. The license texts of what the jar carries are under its
+`META-INF/third-party/`, and in the package's `LICENSES/spark/`.
+
+The Linux libraries need glibc 2.28 or later, as the package does.
 
 ### Native libraries
 
 The adapter calls two native libraries: the connector API library,
 `libconnector_api`, and a JNI library, `libconnector_api_jni`, that calls it.
+Each JVM takes the JNI library from the jar. It opens the jar's
+`libconnector_api` unless [`libraryFile`](#library-settings) names another
+file, such as the distribution package's `lib/libconnector_api.so`.
 
-::: warning The jar does not carry the native libraries yet
-The JNI library is always taken from the classpath, and the jar does not
-carry it yet for any platform. Until it does, the jar loads only on a
-classpath that also holds both libraries of the running platform, as the
-resources `com/scalar/db/analytics/connector/native/<platform>/<file>`, where
-`<platform>` is `linux-x86_64`, `linux-aarch64`, or `osx-aarch64`.
-:::
-
-The adapter opens the `libconnector_api` on the classpath, unless
-[`libraryFile`](#library-settings) names another file, such as the
-distribution package's `lib/libconnector_api.so`.
+The jar's `libconnector_api` contains the package's connectors except those
+that need a native library from the package's `lib/`: on Linux, it has no
+SQL Server through ODBC connector. To use that connector, set `libraryFile` to
+the package's `lib/libconnector_api.so` and `odbcDriverDirectory` to its
+`odbc-drivers`, on every node.
 
 ::: details Where the native libraries are extracted
-Each JVM extracts the libraries it takes from the classpath into a
-subdirectory, named by each file's SHA-256, of
-`scalardb-analytics-connector-<user>` in `java.io.tmpdir`. The JVM system
-property `scalardb.analytics.connector.extractDirectory` names another
-directory. The directory must be owned by the user that runs the JVM and
-writable by no one else.
+Each JVM extracts the libraries it takes from the jar into a subdirectory,
+named by each file's SHA-256, of `scalardb-analytics-connector-<user>` in
+`java.io.tmpdir`. The JVM system property
+`scalardb.analytics.connector.extractDirectory` names another directory. The
+directory must be owned by the user that runs the JVM and writable by no one
+else.
 :::
 
 ### Putting the jar on the classpath
@@ -75,7 +74,7 @@ Add the jar when Spark starts, with `--jars`, `spark.jars`, or
 `spark.driver.extraClassPath` and `spark.executor.extraClassPath`:
 
 ```sh
-spark-submit --jars scalardb-analytics-connectors-spark-4.1_2.13.jar ...
+spark-submit --jars spark/scalardb-analytics-connectors-spark-4.1_2.13-<version>.jar ...
 ```
 
 ::: warning Not per session
@@ -99,7 +98,7 @@ reads them from the Spark configuration the application starts with, such as
 ```sh
 spark-submit \
   --conf spark.scalardb.analytics.connectors.adbcDriverDirectory=/opt/scalardb-analytics-connectors/adbc-drivers \
-  --jars scalardb-analytics-connectors-spark-4.1_2.13.jar ...
+  --jars /opt/scalardb-analytics-connectors/spark/scalardb-analytics-connectors-spark-4.1_2.13-<version>.jar ...
 ```
 
 The environment variables are the ones the

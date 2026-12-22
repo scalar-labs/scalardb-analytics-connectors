@@ -4,6 +4,13 @@ name: Package
 # workflow artifact, and publishes it as a GitHub Release when a `v<version>`
 # tag matching the workspace version is pushed, with the version's section of
 # CHANGELOG.md as its notes.
+#
+# The Spark adapter's jars carry the native libraries of every platform, so a
+# package is finished in three steps: each platform's job builds its package
+# and its libraries for the jars; the spark-jars job assembles the jars from
+# all of them; and each platform's check job adds the jars to its package,
+# checks it on that platform, and keeps it. Only checked packages are named
+# package-<platform>, which the release takes.
 
 on:
   pull_request:
@@ -29,16 +36,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build package
         run: packaging/linux/package.sh
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
-        with:
-          distribution: temurin
-          java-version: "21"
-      - name: Check package
-        run: packaging/test/run-check.sh target/dist/*-${{ matrix.platform }}.tgz
+      # The package without the Spark adapter's jars, which check-linux
+      # finishes, and this platform's libraries for the jars.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: package-${{ matrix.platform }}
+          name: unchecked-${{ matrix.platform }}
           path: target/dist/*.tgz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: spark-natives-${{ matrix.platform }}
+          path: target/dist/spark-natives/
           if-no-files-found: error
 
   macos:
@@ -51,6 +59,93 @@ jobs:
       # abseil as their prebuilt artifact, itself.
       - name: Build package
         run: nix develop .#package --command packaging/package.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unchecked-osx_arm64
+          path: target/dist/*.tgz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: spark-natives-osx_arm64
+          path: target/dist/spark-natives/
+          if-no-files-found: error
+
+  # The Spark adapter's release jars, one per Spark line, each with the
+  # libraries of every platform, in the binding's resource layout: each
+  # platform's artifact holds its own directory, such as linux-x86_64/, so
+  # the three merge into one. The build fails unless all are there, each of
+  # its architecture.
+  spark-jars:
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: spark-natives-*
+          path: ${{ runner.temp }}/spark-natives
+          merge-multiple: true
+      - name: Assemble Spark adapter jars
+        run: |
+          nix develop .#spark-package --command packaging/spark-jars.sh "$RUNNER_TEMP/spark-natives" target/spark-jars
+          sha256sum target/spark-jars/*.jar
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: spark-jars
+          path: target/spark-jars/*.jar
+          if-no-files-found: error
+
+  check-linux:
+    needs: [spark-jars]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux_amd64
+            runner: ubuntu-24.04
+          - platform: linux_arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unchecked-${{ matrix.platform }}
+          path: target/dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: spark-jars
+          path: ${{ runner.temp }}/spark-jars
+      - name: Add Spark adapter jars
+        run: packaging/add-spark-jars.sh target/dist/*-${{ matrix.platform }}.tgz "$RUNNER_TEMP/spark-jars"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Check package
+        run: packaging/test/run-check.sh target/dist/*-${{ matrix.platform }}.tgz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: package-${{ matrix.platform }}
+          path: target/dist/*.tgz
+          if-no-files-found: error
+
+  check-macos:
+    needs: [spark-jars]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unchecked-osx_arm64
+          path: target/dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: spark-jars
+          path: ${{ runner.temp }}/spark-jars
+      - name: Add Spark adapter jars
+        run: packaging/add-spark-jars.sh target/dist/*-osx_arm64.tgz "$RUNNER_TEMP/spark-jars"
       # Docker is unavailable on macOS runners, so the e2e uses a local server.
       - name: Start PostgreSQL
         run: |
@@ -77,7 +172,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, macos]
+    needs: [check-linux, check-macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

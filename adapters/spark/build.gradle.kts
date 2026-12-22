@@ -161,6 +161,100 @@ tasks.withType<JavaCompile>().configureEach {
     }
 }
 
+// The release jars of the distribution package (packaging/spark-jars.sh):
+// each line's jar with the native libraries of every platform the package is
+// built for, which the package's build makes on each platform. The project
+// property nativeLibraries names a directory holding, for each platform
+// directory of the binding's resource layout (BundledLibrary.platform()), the
+// two libraries and the license texts of the Rust crates built into them
+// (rust-crates.txt and rust-crates-jni.txt). A release jar is built only
+// with all of them; `build` and the tests never build one.
+class NativePlatform(val suffix: String, val format: String, val machine: Int)
+
+val nativePlatforms = linkedMapOf(
+    // ELF e_machine values, and the Mach-O CPU type of arm64.
+    "linux-x86_64" to NativePlatform("so", "ELF", 0x3e),
+    "linux-aarch64" to NativePlatform("so", "ELF", 0xb7),
+    "osx-aarch64" to NativePlatform("dylib", "Mach-O", 0x0100000c),
+)
+val nativeLibraryNames = listOf("connector_api", "connector_api_jni")
+val nativeLicenseTexts = listOf("rust-crates.txt", "rust-crates-jni.txt")
+val nativeLibraries: Provider<String> = providers.gradleProperty("nativeLibraries")
+
+// The release's version: the repository's one version, of [workspace.package]
+// in Cargo.toml, which the connector library reports and the JNI library
+// requires of it.
+val releaseVersion: String = run {
+    val manifest = repositoryRoot.resolve("Cargo.toml").readText()
+    val section = manifest.substringAfter("\n[workspace.package]\n").substringBefore("\n[")
+    checkNotNull(Regex("""(?m)^version = "([^"]+)"$""").find(section)) {
+        "Cargo.toml has no version in [workspace.package]"
+    }.groupValues[1]
+}
+
+// Fails unless a native library is a shared library of its platform's format
+// and architecture, read from its header.
+fun checkNativeLibrary(file: File, platform: NativePlatform) {
+    val header = ByteArray(20)
+    val read = file.inputStream().use { it.readNBytes(header, 0, header.size) }
+    fun u16(at: Int) = (header[at].toInt() and 0xff) or ((header[at + 1].toInt() and 0xff) shl 8)
+    fun u32(at: Int) = u16(at) or (u16(at + 2) shl 16)
+    val (format, machine, shared) = when {
+        read < header.size -> Triple("unknown", -1, false)
+        // ELFCLASS64, little-endian; e_type ET_DYN.
+        u32(0) == 0x464c457f && header[4].toInt() == 2 && header[5].toInt() == 1 ->
+            Triple("ELF", u16(18), u16(16) == 3)
+        // MH_MAGIC_64; filetype MH_DYLIB.
+        u32(0) == 0xfeedfacf.toInt() -> Triple("Mach-O", u32(4), u32(12) == 6)
+        else -> Triple("unknown", -1, false)
+    }
+    if (format != platform.format || machine != platform.machine || !shared) {
+        throw GradleException(
+            "$file is not a ${platform.format} shared library for machine 0x${platform.machine.toString(16)}: " +
+                "$format, machine 0x${machine.toString(16)}, shared $shared",
+        )
+    }
+}
+
+// Fails unless the directory holds exactly the expected files for every
+// platform, each library of its platform.
+fun checkNativeLibraries(directory: File) {
+    val expected = nativePlatforms.flatMap { (name, platform) ->
+        nativeLibraryNames.map { "$name/lib$it.${platform.suffix}" } + nativeLicenseTexts.map { "$name/$it" }
+    }.toSortedSet()
+    val actual = fileTree(directory).files.map { it.relativeTo(directory).invariantSeparatorsPath }.toSortedSet()
+    if (actual != expected) {
+        throw GradleException(
+            "$directory must hold exactly the native libraries and license texts of every platform; " +
+                "missing: ${expected - actual}, unexpected: ${actual - expected}",
+        )
+    }
+    for ((name, platform) in nativePlatforms) {
+        for (library in nativeLibraryNames) {
+            checkNativeLibrary(directory.resolve("$name/lib$library.${platform.suffix}"), platform)
+        }
+    }
+}
+
+// Third-party license texts of what the jars carry that their sources do not
+// state: protobuf-java's (BSD-3-Clause, whose Maven artifact carries no
+// license text), from the prebuilt protobuf of the same release that the
+// development shell names, and Substrait's (Apache-2.0), whose definitions the
+// relocated classes are generated from.
+val protobufLicense: String? = System.getenv("PROTOBUF_LICENSE_FILE")
+val prebuiltProtobufVersion: String = run {
+    @Suppress("UNCHECKED_CAST")
+    val declaration = groovy.json.JsonSlurper().parse(repositoryRoot.resolve("packaging/dependencies.json")) as Map<String, Any>
+    @Suppress("UNCHECKED_CAST")
+    val dependencies = declaration["dependencies"] as Map<String, Map<String, Any>>
+    dependencies.getValue("protobuf").getValue("version") as String
+}
+
+val releaseJars by tasks.registering {
+    description = "Assembles the release jars of every Spark line, with the native libraries of every platform."
+    group = BasePlugin.BUILD_GROUP
+}
+
 for ((line, sparkLine) in sparkLines) {
     val sparkVersion = sparkLine.version
     // spark40, spark41, ...
@@ -209,9 +303,8 @@ for ((line, sparkLine) in sparkLines) {
         archiveClassifier = ""
         from(main.output, substrait.output)
         // The binding's classes, protobuf, and arrow-c-data, so that one jar
-        // goes on Spark's classpath. The connector library is not in it yet:
-        // the distribution package's build, which builds it for every
-        // platform, adds it (#69).
+        // goes on Spark's classpath. It carries no native library: the line's
+        // release jar (below) adds those of every platform.
         configurations = listOf(project.configurations.getByName(main.runtimeClasspathConfigurationName))
         // Spark and other plugins bring their own protobuf and Substrait
         // classes. arrow-c-data is not relocated: its JNI library binds to its
@@ -238,6 +331,76 @@ for ((line, sparkLine) in sparkLines) {
             into("META-INF")
         }
     }
+
+    // The line's release jar: its jar, the native libraries of every platform
+    // in the binding's resource layout, and the license texts of what they
+    // carry, with sorted entries and no timestamps, so that the same inputs
+    // make the same jar on every runner.
+    val releaseJar = tasks.register<Jar>("releaseJar$title") {
+        description = "Assembles the release jar for Spark $line, with the native libraries of every platform."
+        group = BasePlugin.BUILD_GROUP
+        destinationDirectory = layout.buildDirectory.dir("release")
+        archiveFileName = "scalardb-analytics-connectors-spark-${line}_$scalaBinaryVersion-$releaseVersion.jar"
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
+        duplicatesStrategy = DuplicatesStrategy.FAIL
+        manifest {
+            attributes(
+                "Implementation-Title" to "ScalarDB Analytics Connectors Spark $line adapter",
+                "Implementation-Version" to releaseVersion,
+            )
+        }
+        dependsOn(jar)
+        from(jar.map { zipTree(it.archiveFile) }) {
+            exclude("META-INF/MANIFEST.MF")
+        }
+        if (nativeLibraries.isPresent) {
+            val directory = file(nativeLibraries.get())
+            inputs.dir(directory)
+            for ((name, platform) in nativePlatforms) {
+                from(directory.resolve(name)) {
+                    include(nativeLibraryNames.map { "lib$it.${platform.suffix}" })
+                    into("com/scalar/db/analytics/connector/native/$name")
+                }
+                from(directory.resolve(name)) {
+                    include(nativeLicenseTexts)
+                    into("META-INF/third-party/native/$name")
+                }
+            }
+        }
+        if (protobufLicense != null) {
+            from(protobufLicense) {
+                into("META-INF/third-party/protobuf")
+                rename { "LICENSE" }
+            }
+        }
+        if (substraitProtoDirectory != null) {
+            from(File(substraitProtoDirectory).resolveSibling("LICENSE")) {
+                into("META-INF/third-party/substrait")
+            }
+        }
+        doFirst {
+            if (!nativeLibraries.isPresent) {
+                throw GradleException(
+                    "a release jar needs -PnativeLibraries=<directory> with the native libraries of every platform",
+                )
+            }
+            checkNativeLibraries(file(nativeLibraries.get()))
+            if (protobufLicense == null || !File(protobufLicense).isFile) {
+                throw GradleException("PROTOBUF_LICENSE_FILE must name protobuf's license, as the development shell does")
+            }
+            if (protobufVersion != "4.$prebuiltProtobufVersion") {
+                throw GradleException(
+                    "protobuf-java $protobufVersion is not of the protobuf release $prebuiltProtobufVersion " +
+                        "whose license PROTOBUF_LICENSE_FILE names (packaging/dependencies.json)",
+                )
+            }
+            if (substraitProtoDirectory == null) {
+                throw GradleException("SUBSTRAIT_PROTO_DIR must name Substrait's proto directory, as the development shell does")
+            }
+        }
+    }
+    releaseJars { dependsOn(releaseJar) }
 
     // The tests compile and run against the line's jar, as Spark runs it:
     // with the binding, the relocated protobuf and Substrait classes, which
