@@ -282,6 +282,59 @@ class LocalPlansTest {
     assertEquals(4.0, bound.outputs[0].getDouble(1));
   }
 
+  /**
+   * A remote projection's emit chooses the stream columns: its two expressions in reverse order, or
+   * a column of its input and an expression. The SDK emits every expression in order, so only a
+   * hand-built plan shows the difference.
+   */
+  @Test
+  void theRemoteProjectionsEmitChoosesTheStreamColumns() throws Exception {
+    int width = BASE.size();
+    for (int[] emit : new int[][] {{width + 1, width}, {N, width}}) {
+      byte[] remote = withRootEmit(remote(I, N), List.of("n", "i"), emit);
+      // i > 5, then i.
+      LocalPlans.Applied applied =
+          apply(
+              remote,
+              new Local(columns(N, I))
+                  .filter(
+                      call(Function.GREATER, ref(1), literal(AnalyticsType.INT, 5)), columns(I), 1),
+              columns(I));
+      assertEquals(List.of("n", "i"), LocalPlans.names(applied.remote));
+      assertEquals(AnalyticsType.BIG_INT, applied.remote.get(0).type);
+      assertEquals(AnalyticsType.INT, applied.remote.get(1).type);
+      LocalProgram.Bound bound =
+          applied.program.bind(
+              new ColumnVector[] {
+                Vectors.of(DataTypes.LongType, 1L, 2L), Vectors.of(DataTypes.IntegerType, 4, 6)
+              });
+      assertEquals(1, bound.select(2));
+      assertEquals(6, bound.outputs[0].getInt(0));
+    }
+  }
+
+  /** A plan whose root projection has the given emit, and the root the given names. */
+  private static byte[] withRootEmit(byte[] bytes, List<String> names, int... mapping)
+      throws Exception {
+    Plan plan = Plan.parseFrom(bytes);
+    RelRoot root = plan.getRelations(0).getRoot();
+    RelCommon.Emit.Builder emit = RelCommon.Emit.newBuilder();
+    Arrays.stream(mapping).forEach(emit::addOutputMapping);
+    Rel input = root.getInput();
+    Rel projected =
+        input.toBuilder()
+            .setProject(
+                input.getProject().toBuilder().setCommon(RelCommon.newBuilder().setEmit(emit)))
+            .build();
+    return plan.toBuilder()
+        .setRelations(
+            0,
+            PlanRel.newBuilder()
+                .setRoot(root.toBuilder().setInput(projected).clearNames().addAllNames(names)))
+        .build()
+        .toByteArray();
+  }
+
   @Test
   void theRemoteRootNamesTheStreamColumns() throws Exception {
     Plan renamed = Plan.parseFrom(remote(D, I));
