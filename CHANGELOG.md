@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Spark adapter for Spark 4.0 and 4.1: a read-only Spark catalog of a Data
   Source, and reads of its tables with filters and projection pushed down to
   the Connector, planned on the driver and read on executors as Arrow.
+- The distribution package carries the Spark adapter's jar for each Spark
+  line, in `spark/`, with the native libraries of `linux_amd64`,
+  `linux_arm64`, and `osx_arm64`.
 
 ### Changed
 

@@ -179,6 +179,8 @@ or later.
 lib/           The connector API library, with the connectors whose dependencies ship,
                and the native libraries it links that ship
 duckdb/        The DuckDB v1.5.6 loadable extension, which finds ../lib
+spark/         The Spark adapter's jar for each Spark line, each with the native
+               libraries of every platform
 adbc-drivers/  The ADBC drivers that ship, with their manifests
 odbc-drivers/  The ODBC drivers, each in its own directory with the libraries it
                needs beyond the system
@@ -216,17 +218,23 @@ ship is described in [Packaging](packaging/README.md). The packages are
 built with `packaging/package.sh`: on macOS in the flake's `package` shell,
 which holds only what that script needs, and for Linux in
 a manylinux_2_28 container that `packaging/linux/package.sh` starts with
-Docker, for the Docker engine's architecture. Each is checked unpacked on its
-own platform with `packaging/test/run-check.sh`, as CI does; from a host that
-is not Linux, `packaging/linux/check.sh` runs that check on a Linux package in
-the same manylinux_2_28 image with Docker:
+Docker, for the Docker engine's architecture. The Spark adapter's jars carry
+every platform's native libraries, so they are assembled once all platforms
+are built and then added to each package
+([Spark adapter jars](packaging/README.md#spark-adapter-jars)). Each package is
+checked unpacked on its own platform with `packaging/test/run-check.sh`, as CI
+does; from a host that is not Linux, `packaging/linux/check.sh` runs that
+check on a Linux package in the same manylinux_2_28 image with Docker:
 
 ```sh
 # macOS arm64
 nix develop .#package --command packaging/package.sh
-packaging/test/run-check.sh target/dist/scalardb-analytics-connectors-<version>-osx_arm64.tgz
 # Linux, on a host whose Docker engine runs Linux containers
 packaging/linux/package.sh
+# The Spark adapter's jars, with every platform's target/dist/spark-natives/ in one directory
+nix develop .#spark-package --command packaging/spark-jars.sh target/dist/spark-natives target/spark-jars
+packaging/add-spark-jars.sh target/dist/scalardb-analytics-connectors-<version>-<platform>.tgz target/spark-jars
+# Check a package on its platform
 packaging/test/run-check.sh target/dist/scalardb-analytics-connectors-<version>-<platform>.tgz
 # A Linux package from macOS, through Docker
 packaging/linux/check.sh target/dist/scalardb-analytics-connectors-<version>-<platform>.tgz
