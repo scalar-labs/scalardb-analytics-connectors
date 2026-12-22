@@ -3,9 +3,10 @@
 //! before each pull, so these cases are only visible below it.
 
 use std::{
+    sync::mpsc,
     task::{Context, Poll, Waker},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use connector_salesforce::{CONNECTOR, SalesforceAccess, SalesforceCatalog, SalesforceConnector};
@@ -140,17 +141,20 @@ fn a_cancel_after_the_end_changes_nothing() {
 fn a_cancel_stops_a_waiting_pull_promptly() {
     let (_mock, _runtime, session) = open();
     let (mut batches, cancel) = read(&session, "Slow__c").into_parts();
-    let started = Instant::now();
-    let pulled = thread::scope(|scope| {
-        scope.spawn(|| {
-            thread::sleep(Duration::from_millis(300));
-            cancel.cancel().unwrap();
-            // A second cancel while the pull ends changes nothing.
-            cancel.cancel().unwrap();
-        });
-        pull(&mut batches)
+    let (sender, pulling) = mpsc::channel();
+    // Pulled on another thread, so that a pull that never returns fails the
+    // test rather than hanging it.
+    thread::spawn(move || {
+        let pulled = pull(&mut batches);
+        let _ = sender.send((pulled, batches));
     });
+    thread::sleep(Duration::from_millis(300));
+    cancel.cancel().unwrap();
+    // A second cancel while the pull ends changes nothing.
+    cancel.cancel().unwrap();
+    let (pulled, mut batches) = pulling
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the pull returns within five seconds of the cancel");
     assert_cancelled(pulled);
-    assert!(started.elapsed() < Duration::from_secs(5));
     assert!(pull(&mut batches).is_none());
 }

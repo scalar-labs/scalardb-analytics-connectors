@@ -135,10 +135,11 @@ mod tests {
         sync::{
             Mutex,
             atomic::{AtomicBool, AtomicUsize, Ordering},
+            mpsc::{self, Receiver},
         },
         task::Waker,
         thread,
-        time::{Duration, Instant},
+        time::Duration,
     };
 
     use tokio::runtime::{Builder, Runtime};
@@ -217,6 +218,28 @@ mod tests {
         }
     }
 
+    /// Pulls once on another thread, so that a pull that never returns fails
+    /// the test rather than hanging it.
+    fn pull_elsewhere(
+        mut stream: ConnectorStream<u32>,
+    ) -> Receiver<(Option<Result<u32, ErrorKind>>, ConnectorStream<u32>)> {
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let pulled = kind(pull(&mut stream));
+            let _ = sender.send((pulled, stream));
+        });
+        receiver
+    }
+
+    /// Waits for a pull started with [`pull_elsewhere`] to return.
+    fn returned(
+        pulling: &Receiver<(Option<Result<u32, ErrorKind>>, ConnectorStream<u32>)>,
+    ) -> (Option<Result<u32, ErrorKind>>, ConnectorStream<u32>) {
+        pulling
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the pull returns within five seconds of the cancel")
+    }
+
     fn kind<T>(pulled: Option<Result<T, ConnectorError>>) -> Option<Result<T, ErrorKind>> {
         pulled.map(|item| item.map_err(|error| error.kind()))
     }
@@ -227,7 +250,9 @@ mod tests {
         let (mut stream, cancel, probe) = read(&runtime, vec![Ok(1), Ok(2)], true);
         assert_eq!(kind(pull(&mut stream)), Some(Ok(1)));
         cancel.cancel().unwrap();
-        assert_eq!(kind(pull(&mut stream)), Some(Err(ErrorKind::Cancellation)));
+        let error = pull(&mut stream).unwrap().unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Cancellation);
+        assert!(!error.retryable());
         assert_eq!(probe.polls.load(Ordering::SeqCst), 1);
         assert_eq!(*probe.dropped_in_runtime.lock().unwrap(), Some(true));
         assert_eq!(kind(pull(&mut stream)), None);
@@ -246,17 +271,14 @@ mod tests {
     #[test]
     fn a_cancel_wins_over_an_item_that_became_ready_while_the_pull_waited() {
         let runtime = runtime();
-        let (mut stream, cancel, probe) = read(&runtime, vec![Ok(1)], false);
-        let pulled = thread::scope(|scope| {
-            scope.spawn(|| {
-                thread::sleep(Duration::from_millis(100));
-                // Nothing wakes the pull for the item; the cancel does.
-                probe.ready.store(true, Ordering::SeqCst);
-                cancel.cancel().unwrap();
-            });
-            pull(&mut stream)
-        });
-        assert_eq!(kind(pulled), Some(Err(ErrorKind::Cancellation)));
+        let (stream, cancel, probe) = read(&runtime, vec![Ok(1)], false);
+        let pulling = pull_elsewhere(stream);
+        thread::sleep(Duration::from_millis(100));
+        // Nothing wakes the pull for the item; the cancel does.
+        probe.ready.store(true, Ordering::SeqCst);
+        cancel.cancel().unwrap();
+        let (pulled, _) = returned(&pulling);
+        assert_eq!(pulled, Some(Err(ErrorKind::Cancellation)));
         // Polled once when the pull started, never after the cancel.
         assert_eq!(probe.polls.load(Ordering::SeqCst), 1);
     }
@@ -264,17 +286,12 @@ mod tests {
     #[test]
     fn a_cancel_ends_a_waiting_pull() {
         let runtime = runtime();
-        let (mut stream, cancel, probe) = read(&runtime, vec![Ok(1)], false);
-        let started = Instant::now();
-        let pulled = thread::scope(|scope| {
-            scope.spawn(|| {
-                thread::sleep(Duration::from_millis(100));
-                cancel.cancel().unwrap();
-            });
-            pull(&mut stream)
-        });
-        assert_eq!(kind(pulled), Some(Err(ErrorKind::Cancellation)));
-        assert!(started.elapsed() < Duration::from_secs(5));
+        let (stream, cancel, probe) = read(&runtime, vec![Ok(1)], false);
+        let pulling = pull_elsewhere(stream);
+        thread::sleep(Duration::from_millis(100));
+        cancel.cancel().unwrap();
+        let (pulled, mut stream) = returned(&pulling);
+        assert_eq!(pulled, Some(Err(ErrorKind::Cancellation)));
         assert_eq!(*probe.dropped_in_runtime.lock().unwrap(), Some(true));
         assert_eq!(kind(pull(&mut stream)), None);
     }
