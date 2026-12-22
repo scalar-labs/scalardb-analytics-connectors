@@ -24,6 +24,12 @@
 #    run with the unpacked package, its dependencies fetched, and the DuckDB
 #    CLI. The test decides whether the package carries its connector and what
 #    its Data Source needs, and prints its own TAP lines.
+# 6. The Spark adapter's jars in spark/ (packaging/test/check-spark-jars.sh):
+#    one per Spark line, of the package's version, each with both native
+#    libraries of every platform and their license texts, nothing of the
+#    tests, and the running platform's library loaded through the binding on
+#    the JVM. Their native libraries are checked there, not with the files
+#    above, since the binding extracts each on its own.
 #
 # Usage: check-package.sh <package .tgz> <DuckDB v1.5.6 CLI> <DuckDB JDBC 1.5.6.0 jar>
 set -eu
@@ -47,9 +53,9 @@ fail() {
 	failures=$((failures + 1))
 }
 
-# Every file but the header, the license texts, driver manifests, and the
-# scripts in bin/.
-binaries=$(find "$home" -type f ! -path "$home/include/*" ! -path "$home/LICENSES/*" ! -path "$home/bin/*" ! -name '*.toml')
+# Every file but the header, the license texts, driver manifests, the
+# scripts in bin/, and the Spark adapter's jars.
+binaries=$(find "$home" -type f ! -path "$home/include/*" ! -path "$home/LICENSES/*" ! -path "$home/bin/*" ! -path "$home/spark/*" ! -name '*.toml')
 # Whether a library of this file name ships in the package's lib/ or beside
 # the binary that references it, as the libraries an ODBC driver needs do.
 shipped() { [ -f "$home/lib/$1" ] || [ -f "$(dirname "$binary")/$1" ]; }
@@ -171,5 +177,7 @@ for test in "$root"/crates/connectors/*/tests/package/e2e.sh; do
 	connector=${connector%%/*}
 	sh "$test" "$home" "$duckdb" || fail "the package test of $connector passes"
 done
+
+sh "$root/packaging/test/check-spark-jars.sh" "$home" || fail "the Spark adapter's jars pass their checks"
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed" >&2; exit 1; }
