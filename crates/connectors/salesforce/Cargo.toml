@@ -12,16 +12,15 @@ analytics-types.workspace = true
 arrow-array.workspace = true
 # Planned queries carry the Arrow schema the client decodes into as JSON.
 arrow-schema = { workspace = true, features = ["serde"] }
-connector-sdk.workspace = true
+connector-sdk = { workspace = true, features = ["tokio"] }
 connector-salesforce-client.workspace = true
-futures-core.workspace = true
 futures-util.workspace = true
 schemars.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 # The client's futures run on a runtime the connector holds; its I/O and
 # timers need the runtime's drivers.
-tokio = { workspace = true, features = ["net", "rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }
 
 [dev-dependencies]
 connector-sdk = { workspace = true, features = ["conformance"] }

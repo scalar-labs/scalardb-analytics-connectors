@@ -121,6 +121,9 @@ impl Executor<SalesforceConnector> for SalesforceExecutor {
                 )
             })
         });
-        Ok(session.access().source_read(batches))
+        Ok(ExecutionOutput::blocking(
+            &session.access().runtime,
+            batches,
+        ))
     }
 }
