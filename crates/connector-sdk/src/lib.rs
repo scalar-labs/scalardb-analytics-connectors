@@ -7,6 +7,8 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "tokio")]
+mod blocking;
 #[cfg(feature = "conformance")]
 pub mod conformance;
 mod connector;
