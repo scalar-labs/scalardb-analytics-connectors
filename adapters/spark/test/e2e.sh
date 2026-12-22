@@ -4,26 +4,42 @@
 # library itself, and queries the SDK's in-memory test Connector through a
 # catalog, as a user would. It needs no server and no Docker.
 #
-# Usage: e2e.sh <Spark distribution archive> <adapter jar> <native libraries>
+# Usage: e2e.sh <Spark distribution archive> <adapter jar> <test library>
 #
 # The archive is the spark-<release>-bin-hadoop3.tgz of the jar's Spark line,
 # as spark-distribution.sh downloads it; the test unpacks it into a directory
-# of its own, where Spark also writes its executors' logs. The native
-# libraries are a directory laid out as a jar carries them, the binding's
-# build/bundled-libraries, which holds the test library libconnector_api (with
-# the test Connector) and libconnector_api_jni. Until the distribution package
-# puts the libraries into the adapter's jar (#69), the test packs them into a
-# jar of their own beside it. Spark runs on the JDK of JAVA_HOME.
+# of its own, where Spark also writes its executors' logs. The jar is either
+# the line's release jar of the distribution package, which carries the
+# native libraries of every platform, or the development jar of the adapter's
+# build, which carries none. The third argument gives the test library
+# libconnector_api, with the test Connector:
+#
+# - for the release jar, the test library's file, such as
+#   target/test-library/debug/libconnector_api.dylib, which the adapter opens
+#   as `spark.scalardb.analytics.connectors.libraryFile`, with the JNI library
+#   the jar carries, as the jar ships;
+# - for the development jar, a directory laid out as a jar carries the
+#   libraries, the binding's build/bundled-libraries, which holds the test
+#   library and libconnector_api_jni; the test packs it into a jar of its own
+#   beside the adapter's.
+#
+# Spark runs on the JDK of JAVA_HOME.
 set -eu
 
 # Absolute paths: Spark runs in the test's work directory.
 archive=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 jar=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
-natives=$(cd "$3" && pwd)
+if [ -d "$3" ]; then
+	natives=$(cd "$3" && pwd)
+	library=
+else
+	library=$(cd "$(dirname "$3")" && pwd -P)/$(basename "$3")
+	[ -f "$library" ] || { echo "no test library at $3" >&2; exit 1; }
+fi
 token=t0ken-of-the-spark-e2e-that-must-not-leak
 failures=0
 
-line=$(basename "$jar" | sed -n 's/^scalardb-analytics-connectors-spark-\([0-9]*[.][0-9]*\)_2[.]13[.]jar$/\1/p')
+line=$(basename "$jar" | sed -n 's/^scalardb-analytics-connectors-spark-\([0-9]*[.][0-9]*\)_2[.]13\(-[0-9][0-9A-Za-z.+-]*\)\{0,1\}[.]jar$/\1/p')
 if [ -z "$line" ]; then
 	echo "not an adapter jar: $jar" >&2
 	exit 1
@@ -44,7 +60,23 @@ case $release in
 	exit 1
 	;;
 esac
-"$JAVA_HOME/bin/jar" --create --file "$work/natives.jar" -C "$natives" .
+# The libraries: the release jar's JNI library with the test library, or both
+# from a jar of their own beside the development jar.
+native=com/scalar/db/analytics/connector/native
+if [ -n "$library" ]; then
+	unzip -Z1 "$jar" | grep -q "^$native/.*connector_api_jni" ||
+		{ echo "$jar carries no JNI library; give the bundled libraries' directory instead" >&2; exit 1; }
+	jars=$jar
+	opened=$library
+else
+	if unzip -Z1 "$jar" | grep -q "^$native/"; then
+		echo "$jar carries native libraries; give the test library's file instead" >&2
+		exit 1
+	fi
+	"$JAVA_HOME/bin/jar" --create --file "$work/natives.jar" -C "$natives" .
+	jars=$jar,$work/natives.jar
+	opened=$work/extracted/
+fi
 
 # The driver's log and the executors' logs, at INFO, and the adapter's at
 # DEBUG, so that the test sees every line the adapter writes.
@@ -74,7 +106,7 @@ run() {
 	shift 2
 	extract="-Dscalardb.analytics.connector.extractDirectory=$work/extracted"
 	(cd "$work" && "$spark/bin/spark-sql" --master "$master" \
-		--jars "$jar,$work/natives.jar" \
+		--jars "$jars" \
 		--conf spark.ui.enabled=false \
 		--conf spark.driver.bindAddress=127.0.0.1 \
 		--conf spark.driver.host=127.0.0.1 \
@@ -86,6 +118,7 @@ run() {
 		--conf spark.sql.catalog.cat.option.label=spark-e2e \
 		--conf spark.sql.catalog.cat.option.token="$token" \
 		--hiveconf hive.cli.errors.ignore=true \
+		${library:+--conf} ${library:+"spark.scalardb.analytics.connectors.libraryFile=$library"} \
 		"$@" -S -f "$work/$name.sql" >"$work/$name.out" 2>"$work/$name.log") ||
 		{
 			echo "not ok - spark-sql failed to run $name.sql"
@@ -196,8 +229,8 @@ contains "writes are rejected" \
 	"Table \`cat\`.\`test\`.\`public\`.\`orders\` does not support append in batch mode" "$log" yes
 contains "DDL is rejected" \
 	"ScalarDB Analytics catalog cat is read-only: it cannot drop tables" "$log" yes
-contains "the driver initializes the library from the jar" \
-	"Initialized the connector library $work/extracted/" "$log" yes
+contains "the driver initializes the library $([ -n "$library" ] && echo 'it is given' || echo 'from the jar')" \
+	"Initialized the connector library $opened" "$log" yes
 
 # An executor in a JVM of its own, which restores the remote execution the
 # driver adopted and initializes its own library.
