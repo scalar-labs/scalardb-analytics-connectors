@@ -6,6 +6,7 @@
 //! error kinds. DynamoDB Local cannot answer with what these tests need most,
 //! such as IAM denials, rejected credentials, and throttling.
 
+mod cancel;
 mod connection;
 mod metadata;
 mod queries;

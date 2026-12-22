@@ -212,6 +212,8 @@ pub struct Org {
     cursors: HashMap<String, (String, Vec<String>)>,
     issued: u64,
     running: usize,
+    /// The path of every request received, in order.
+    received: Vec<String>,
     connections: Vec<AbortHandle>,
 }
 
@@ -242,6 +244,7 @@ impl Mock {
             cursors: HashMap::new(),
             issued: 0,
             running: 0,
+            received: Vec::new(),
             connections: Vec::new(),
         }));
         let server = Server {
@@ -276,6 +279,11 @@ impl Mock {
     /// How many requests are being answered.
     pub fn running(&self) -> usize {
         lock(&self.org).running
+    }
+
+    /// The path of every request received so far, in order.
+    pub fn received(&self) -> Vec<String> {
+        lock(&self.org).received.clone()
     }
 
     /// Closes every open connection, as a network failure would.
@@ -365,6 +373,7 @@ impl Server {
     async fn serve(&self, mut stream: TcpStream) {
         let mut buffer = Vec::new();
         while let Some(request) = read_request(&mut stream, &mut buffer).await {
+            lock(&self.org).received.push(request.path.clone());
             let running = Running::new(&self.org);
             let response = loop {
                 match self.answer(&request) {

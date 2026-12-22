@@ -2,14 +2,14 @@
 //! Connector holds, pulled synchronously and cancelled from any thread.
 
 use std::{
-    future::Future,
-    pin::Pin,
+    future::{self, Future},
+    pin::{Pin, pin},
     sync::Arc,
     task::{Context, Poll},
 };
 
 use futures_core::Stream;
-use futures_util::{StreamExt, future, stream};
+use futures_util::{StreamExt, stream};
 use tokio::{runtime::Handle, sync::watch};
 
 use crate::{ConnectorError, ConnectorStream, ErrorKind, ExecutionCancel, ExecutionOutput};
@@ -21,7 +21,8 @@ impl<T: 'static> ExecutionOutput<T> {
     /// Each pull runs the stream's next step on the pulling thread until it
     /// yields or the read is cancelled, so the runtime's workers only drive
     /// I/O, timers, and the tasks the client spawns. Cancelling drops the
-    /// stream inside the runtime, which ends its source call.
+    /// stream inside the runtime, which ends its source call; a pull after a
+    /// cancel returns `cancellation` without polling the stream.
     pub fn blocking<S>(runtime: &Handle, stream: S) -> Self
     where
         S: Stream<Item = Result<T, ConnectorError>> + Send + 'static,
@@ -79,16 +80,22 @@ impl<T> Stream for BlockingRead<T> {
         };
         let mut stopped = this.stopped.clone();
         let step = this.runtime.block_on(async {
-            let stop = async {
+            let mut stop = pin!(async {
                 // A cancel that was dropped can no longer stop the read.
                 if stopped.wait_for(|stopped| *stopped).await.is_err() {
                     future::pending::<()>().await;
                 }
-            };
-            match future::select(stream.next(), Box::pin(stop)).await {
-                future::Either::Left((item, _)) => Some(item),
-                future::Either::Right(_) => None,
-            }
+            });
+            // The cancel is checked before the stream at every poll, so a
+            // cancelled read never polls its stream again: no item it has
+            // ready is returned, and no source call is started.
+            future::poll_fn(|context| {
+                if stop.as_mut().poll(context).is_ready() {
+                    return Poll::Ready(None);
+                }
+                stream.as_mut().poll_next(context).map(Some)
+            })
+            .await
         });
         Poll::Ready(match step {
             Some(Some(Ok(item))) => Some(Ok(item)),
@@ -141,7 +148,10 @@ mod tests {
     /// A runtime like a Connector's: one worker, every future polled on the
     /// pulling thread.
     fn runtime() -> Runtime {
-        Builder::new_multi_thread().worker_threads(1).build().unwrap()
+        Builder::new_multi_thread()
+            .worker_threads(1)
+            .build()
+            .unwrap()
     }
 
     /// What a [`Source`] shares with its test.
@@ -212,6 +222,46 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_after_a_cancel_polls_the_stream_no_more() {
+        let runtime = runtime();
+        let (mut stream, cancel, probe) = read(&runtime, vec![Ok(1), Ok(2)], true);
+        assert_eq!(kind(pull(&mut stream)), Some(Ok(1)));
+        cancel.cancel().unwrap();
+        assert_eq!(kind(pull(&mut stream)), Some(Err(ErrorKind::Cancellation)));
+        assert_eq!(probe.polls.load(Ordering::SeqCst), 1);
+        assert_eq!(*probe.dropped_in_runtime.lock().unwrap(), Some(true));
+        assert_eq!(kind(pull(&mut stream)), None);
+    }
+
+    #[test]
+    fn a_read_cancelled_before_its_first_pull_polls_nothing() {
+        let runtime = runtime();
+        let (mut stream, cancel, probe) = read(&runtime, vec![Ok(1)], true);
+        cancel.cancel().unwrap();
+        assert_eq!(kind(pull(&mut stream)), Some(Err(ErrorKind::Cancellation)));
+        assert_eq!(probe.polls.load(Ordering::SeqCst), 0);
+        assert_eq!(kind(pull(&mut stream)), None);
+    }
+
+    #[test]
+    fn a_cancel_wins_over_an_item_that_became_ready_while_the_pull_waited() {
+        let runtime = runtime();
+        let (mut stream, cancel, probe) = read(&runtime, vec![Ok(1)], false);
+        let pulled = thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(100));
+                // Nothing wakes the pull for the item; the cancel does.
+                probe.ready.store(true, Ordering::SeqCst);
+                cancel.cancel().unwrap();
+            });
+            pull(&mut stream)
+        });
+        assert_eq!(kind(pulled), Some(Err(ErrorKind::Cancellation)));
+        // Polled once when the pull started, never after the cancel.
+        assert_eq!(probe.polls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn a_cancel_ends_a_waiting_pull() {
         let runtime = runtime();
         let (mut stream, cancel, probe) = read(&runtime, vec![Ok(1)], false);
@@ -246,8 +296,7 @@ mod tests {
     fn an_error_ends_the_read() {
         let runtime = runtime();
         let failure = ConnectorError::new(ErrorKind::DataSource, false, "failed");
-        let (mut stream, _cancel, probe) =
-            read(&runtime, vec![Err(failure.clone()), Ok(2)], true);
+        let (mut stream, _cancel, probe) = read(&runtime, vec![Err(failure.clone()), Ok(2)], true);
         assert_eq!(pull(&mut stream), Some(Err(failure)));
         assert_eq!(*probe.dropped_in_runtime.lock().unwrap(), Some(true));
         assert_eq!(kind(pull(&mut stream)), None);

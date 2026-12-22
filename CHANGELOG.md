@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The minimum supported Rust version is 1.94.1, which the AWS SDK for Rust
   requires.
 
+### Fixed
+
+- A cancelled Salesforce read no longer sends Salesforce another request: a
+  pull that raced with the cancel could still request the next page, and a
+  cancel during the read's schema check could still send the query. The pull
+  already returned `cancellation`.
+
 ## [0.1.0] - 2026-11-24
 
 ### Added
