@@ -965,7 +965,6 @@ dependencies = [
  "aws-smithy-http-client",
  "base64 0.22.1",
  "connector-sdk",
- "futures-core",
  "futures-util",
  "http",
  "jsonschema",
