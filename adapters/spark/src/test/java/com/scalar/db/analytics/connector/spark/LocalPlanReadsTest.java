@@ -212,6 +212,13 @@ class LocalPlanReadsTest {
             + " LocalPlan: [Project]",
         scan.description());
     assertEquals(2, scan.requests());
+    // Spark's plan is as it was built: the scan's columns are those Spark asked for, and Spark's
+    // own filter is above the scan.
+    assertEquals(
+        new StructType().add("value", DataTypes.LongType, false).simpleString(),
+        scan.readSchema().simpleString());
+    String plan = query.queryExecution().executedPlan().toString();
+    assertTrue(plan.matches("(?s).*Filter .*value#\\d+L > 0.*BatchScan.*"), plan);
     // Spark filters the rows of the adopted request.
     assertEquals(List.of("0", "1"), readerRows(scan));
     String logged = log.toString();
