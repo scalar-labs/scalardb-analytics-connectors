@@ -190,7 +190,7 @@ expect "the catalog lists the tables" "orders
 order_view" "$(rows tables local)"
 expect "SET shows the token redacted" \
 	"spark.sql.catalog.cat.option.token	*********(redacted)" "$(rows token local)"
-expect "every statement ran" "" "$(rows end local)"
+contains "every statement ran" "--- end" "$(cat "$work/local.out")" yes
 log=$(cat "$work/local.log")
 contains "writes are rejected" \
 	"Table \`cat\`.\`test\`.\`public\`.\`orders\` does not support append in batch mode" "$log" yes
