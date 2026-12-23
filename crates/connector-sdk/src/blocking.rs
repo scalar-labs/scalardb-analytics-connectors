@@ -218,11 +218,12 @@ mod tests {
         }
     }
 
+    /// What one pull returned, and the stream to pull next.
+    type Pulled = (Option<Result<u32, ErrorKind>>, ConnectorStream<u32>);
+
     /// Pulls once on another thread, so that a pull that never returns fails
     /// the test rather than hanging it.
-    fn pull_elsewhere(
-        mut stream: ConnectorStream<u32>,
-    ) -> Receiver<(Option<Result<u32, ErrorKind>>, ConnectorStream<u32>)> {
+    fn pull_elsewhere(mut stream: ConnectorStream<u32>) -> Receiver<Pulled> {
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
             let pulled = kind(pull(&mut stream));
@@ -232,9 +233,7 @@ mod tests {
     }
 
     /// Waits for a pull started with [`pull_elsewhere`] to return.
-    fn returned(
-        pulling: &Receiver<(Option<Result<u32, ErrorKind>>, ConnectorStream<u32>)>,
-    ) -> (Option<Result<u32, ErrorKind>>, ConnectorStream<u32>) {
+    fn returned(pulling: &Receiver<Pulled>) -> Pulled {
         pulling
             .recv_timeout(Duration::from_secs(5))
             .expect("the pull returns within five seconds of the cancel")
