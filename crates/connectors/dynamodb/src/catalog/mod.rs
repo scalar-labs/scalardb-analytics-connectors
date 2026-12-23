@@ -62,16 +62,14 @@ impl Catalog<DynamoDbConnector> for DynamoDbCatalog {
         filter: &NameFilter,
     ) -> Result<ExecutionOutput<Listed<NamespacePath>>, ConnectorError> {
         let matches = matches(filter, NAMESPACE);
-        Ok(ExecutionOutput::blocking_items(
-            &session.access().runtime,
-            async move {
-                Ok(matches
-                    .then(namespace)
-                    .map(Listed::Item)
-                    .into_iter()
-                    .collect())
-            },
-        ))
+        let runtime = &session.access().runtime;
+        Ok(ExecutionOutput::blocking_items(runtime, async move {
+            Ok(matches
+                .then(namespace)
+                .map(Listed::Item)
+                .into_iter()
+                .collect())
+        }))
     }
 
     /// Lists every table `ListTables` returns, by name. Credentials that may
@@ -84,34 +82,32 @@ impl Catalog<DynamoDbConnector> for DynamoDbCatalog {
         let listed = matches(namespaces, NAMESPACE);
         let tables = tables.clone();
         let client = session.access().client.clone();
-        Ok(ExecutionOutput::blocking_items(
-            &session.access().runtime,
-            async move {
-                if !listed {
-                    return Ok(Vec::new());
+        let runtime = &session.access().runtime;
+        Ok(ExecutionOutput::blocking_items(runtime, async move {
+            if !listed {
+                return Ok(Vec::new());
+            }
+            let names = match list_tables(&client).await {
+                Ok(names) => names,
+                Err(error) if error.code() == Some(ACCESS_DENIED) => {
+                    return Ok(vec![Listed::Unreadable {
+                        scope: namespace(),
+                        reason: "the credentials may not list DynamoDB tables".to_owned(),
+                    }]);
                 }
-                let names = match list_tables(&client).await {
-                    Ok(names) => names,
-                    Err(error) if error.code() == Some(ACCESS_DENIED) => {
-                        return Ok(vec![Listed::Unreadable {
-                            scope: namespace(),
-                            reason: "the credentials may not list DynamoDB tables".to_owned(),
-                        }]);
-                    }
-                    Err(error) => return Err(DynamoDbConnector::classify(error)),
-                };
-                Ok(names
-                    .iter()
-                    .filter(|name| matches(&tables, name))
-                    .map(|name| {
-                        Listed::Item(TableEntry {
-                            table: reference(name),
-                            kind: TableKind::Table,
-                        })
+                Err(error) => return Err(DynamoDbConnector::classify(error)),
+            };
+            Ok(names
+                .iter()
+                .filter(|name| matches(&tables, name))
+                .map(|name| {
+                    Listed::Item(TableEntry {
+                        table: reference(name),
+                        kind: TableKind::Table,
                     })
-                    .collect())
-            },
-        ))
+                })
+                .collect())
+        }))
     }
 
     /// Describes each requested table.
@@ -121,16 +117,14 @@ impl Catalog<DynamoDbConnector> for DynamoDbCatalog {
     ) -> Result<ExecutionOutput<TableRecord<DynamoDbTable>>, ConnectorError> {
         let tables = tables.to_vec();
         let client = session.access().client.clone();
-        Ok(ExecutionOutput::blocking_items(
-            &session.access().runtime,
-            async move {
-                let mut records = Vec::with_capacity(tables.len());
-                for table in tables {
-                    records.push(describe(&client, table).await?);
-                }
-                Ok(records)
-            },
-        ))
+        let runtime = &session.access().runtime;
+        Ok(ExecutionOutput::blocking_items(runtime, async move {
+            let mut records = Vec::with_capacity(tables.len());
+            for table in tables {
+                records.push(describe(&client, table).await?);
+            }
+            Ok(records)
+        }))
     }
 }
 

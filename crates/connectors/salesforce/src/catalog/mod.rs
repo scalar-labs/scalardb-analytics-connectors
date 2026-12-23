@@ -47,19 +47,17 @@ impl Catalog<SalesforceConnector> for SalesforceCatalog {
         filter: &NameFilter,
     ) -> Result<ExecutionOutput<Listed<NamespacePath>>, ConnectorError> {
         let matches = matches(filter, NAMESPACE);
-        Ok(ExecutionOutput::blocking_items(
-            &session.access().runtime,
-            async move {
-                Ok(matches
-                    .then(|| {
-                        Listed::Item(NamespacePath {
-                            names: vec![NAMESPACE.to_owned()],
-                        })
+        let runtime = &session.access().runtime;
+        Ok(ExecutionOutput::blocking_items(runtime, async move {
+            Ok(matches
+                .then(|| {
+                    Listed::Item(NamespacePath {
+                        names: vec![NAMESPACE.to_owned()],
                     })
-                    .into_iter()
-                    .collect())
-            },
-        ))
+                })
+                .into_iter()
+                .collect())
+        }))
     }
 
     /// Lists the queryable objects describeGlobal returns, by name.
@@ -71,35 +69,33 @@ impl Catalog<SalesforceConnector> for SalesforceCatalog {
         let listed = matches(namespaces, NAMESPACE);
         let tables = tables.clone();
         let client = session.access().client.clone();
-        Ok(ExecutionOutput::blocking_items(
-            &session.access().runtime,
-            async move {
-                if !listed {
-                    return Ok(Vec::new());
-                }
-                let global = client
-                    .describe_global()
-                    .await
-                    .map_err(SalesforceConnector::classify)?;
-                let mut names: Vec<String> = global
-                    .sobjects
-                    .into_iter()
-                    .filter(listed_object)
-                    .map(|object| object.name)
-                    .filter(|name| matches(&tables, name))
-                    .collect();
-                names.sort();
-                Ok(names
-                    .iter()
-                    .map(|name| {
-                        Listed::Item(TableEntry {
-                            table: reference(name),
-                            kind: TableKind::Table,
-                        })
+        let runtime = &session.access().runtime;
+        Ok(ExecutionOutput::blocking_items(runtime, async move {
+            if !listed {
+                return Ok(Vec::new());
+            }
+            let global = client
+                .describe_global()
+                .await
+                .map_err(SalesforceConnector::classify)?;
+            let mut names: Vec<String> = global
+                .sobjects
+                .into_iter()
+                .filter(listed_object)
+                .map(|object| object.name)
+                .filter(|name| matches(&tables, name))
+                .collect();
+            names.sort();
+            Ok(names
+                .iter()
+                .map(|name| {
+                    Listed::Item(TableEntry {
+                        table: reference(name),
+                        kind: TableKind::Table,
                     })
-                    .collect())
-            },
-        ))
+                })
+                .collect())
+        }))
     }
 
     /// Describes each requested object.
@@ -109,50 +105,47 @@ impl Catalog<SalesforceConnector> for SalesforceCatalog {
     ) -> Result<ExecutionOutput<TableRecord<SalesforceObject>>, ConnectorError> {
         let tables = tables.to_vec();
         let client = session.access().client.clone();
-        Ok(ExecutionOutput::blocking_items(
-            &session.access().runtime,
-            async move {
-                let mut records = Vec::with_capacity(tables.len());
-                for table in tables {
-                    let [namespace, name] = table.names() else {
-                        records.push(TableRecord::DoesNotExist { table });
-                        continue;
-                    };
-                    if namespace != NAMESPACE {
-                        records.push(TableRecord::DoesNotExist { table });
-                        continue;
-                    }
-                    let record = match client.describe(name).await {
-                        Ok(describe) if describe.name == *name && describe.queryable => {
-                            TableRecord::Read {
-                                metadata: SalesforceObject::from_describe(describe),
-                                read_at: SystemTime::now(),
-                            }
-                        }
-                        // An object that cannot be queried is no table, and
-                        // object names are unique without regard to case, so an
-                        // object that describes under another spelling has no
-                        // object of the requested spelling beside it.
-                        Ok(_) => TableRecord::DoesNotExist { table },
-                        Err(error) => match refusal(&error) {
-                            Some(Refusal::NotFound) => TableRecord::NotFound {
-                                table,
-                                reason:
-                                    "no object with this name is visible to the Salesforce user"
-                                        .to_owned(),
-                            },
-                            Some(Refusal::PermissionDenied) => TableRecord::PermissionDenied {
-                                table,
-                                reason: "the Salesforce user may not read the object".to_owned(),
-                            },
-                            None => return Err(SalesforceConnector::classify(error)),
-                        },
-                    };
-                    records.push(record);
+        let runtime = &session.access().runtime;
+        Ok(ExecutionOutput::blocking_items(runtime, async move {
+            let mut records = Vec::with_capacity(tables.len());
+            for table in tables {
+                let [namespace, name] = table.names() else {
+                    records.push(TableRecord::DoesNotExist { table });
+                    continue;
+                };
+                if namespace != NAMESPACE {
+                    records.push(TableRecord::DoesNotExist { table });
+                    continue;
                 }
-                Ok(records)
-            },
-        ))
+                let record = match client.describe(name).await {
+                    Ok(describe) if describe.name == *name && describe.queryable => {
+                        TableRecord::Read {
+                            metadata: SalesforceObject::from_describe(describe),
+                            read_at: SystemTime::now(),
+                        }
+                    }
+                    // An object that cannot be queried is no table, and
+                    // object names are unique without regard to case, so an
+                    // object that describes under another spelling has no
+                    // object of the requested spelling beside it.
+                    Ok(_) => TableRecord::DoesNotExist { table },
+                    Err(error) => match refusal(&error) {
+                        Some(Refusal::NotFound) => TableRecord::NotFound {
+                            table,
+                            reason: "no object with this name is visible to the Salesforce user"
+                                .to_owned(),
+                        },
+                        Some(Refusal::PermissionDenied) => TableRecord::PermissionDenied {
+                            table,
+                            reason: "the Salesforce user may not read the object".to_owned(),
+                        },
+                        None => return Err(SalesforceConnector::classify(error)),
+                    },
+                };
+                records.push(record);
+            }
+            Ok(records)
+        }))
     }
 }
 
