@@ -47,7 +47,8 @@ impl Catalog<SalesforceConnector> for SalesforceCatalog {
         filter: &NameFilter,
     ) -> Result<ExecutionOutput<Listed<NamespacePath>>, ConnectorError> {
         let matches = matches(filter, NAMESPACE);
-        Ok(session.access().source_items(async move {
+        let runtime = &session.access().runtime;
+        Ok(ExecutionOutput::blocking_items(runtime, async move {
             Ok(matches
                 .then(|| {
                     Listed::Item(NamespacePath {
@@ -68,7 +69,8 @@ impl Catalog<SalesforceConnector> for SalesforceCatalog {
         let listed = matches(namespaces, NAMESPACE);
         let tables = tables.clone();
         let client = session.access().client.clone();
-        Ok(session.access().source_items(async move {
+        let runtime = &session.access().runtime;
+        Ok(ExecutionOutput::blocking_items(runtime, async move {
             if !listed {
                 return Ok(Vec::new());
             }
@@ -103,7 +105,8 @@ impl Catalog<SalesforceConnector> for SalesforceCatalog {
     ) -> Result<ExecutionOutput<TableRecord<SalesforceObject>>, ConnectorError> {
         let tables = tables.to_vec();
         let client = session.access().client.clone();
-        Ok(session.access().source_items(async move {
+        let runtime = &session.access().runtime;
+        Ok(ExecutionOutput::blocking_items(runtime, async move {
             let mut records = Vec::with_capacity(tables.len());
             for table in tables {
                 let [namespace, name] = table.names() else {

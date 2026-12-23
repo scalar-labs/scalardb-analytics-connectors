@@ -5,6 +5,7 @@
 //! Salesforce's behavior as `soql.rs` states; the opt-in tests against a real
 //! org check that model.
 
+mod cancel;
 mod metadata;
 mod mock;
 mod reads;

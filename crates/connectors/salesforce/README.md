@@ -234,7 +234,10 @@ nix develop --command cargo test -p connector-salesforce
 
 The mock's model of Salesforce is in `tests/conformance/soql.rs`: text compares
 without regard to case, `!=` is true for null, and every other comparison with
-null is false.
+null is false. Beside the suite, `tests/conformance/cancel.rs` calls the
+connector's reads directly, below the runtime's own cancellation check, and
+checks that a read pulled after a cancel returns no item and sends the mock no
+further request.
 
 ### Tests against a real org
 

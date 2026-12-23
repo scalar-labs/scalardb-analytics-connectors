@@ -965,7 +965,6 @@ dependencies = [
  "aws-smithy-http-client",
  "base64 0.22.1",
  "connector-sdk",
- "futures-core",
  "futures-util",
  "http",
  "jsonschema",
@@ -1052,7 +1051,6 @@ dependencies = [
  "arrow-schema",
  "connector-salesforce-client",
  "connector-sdk",
- "futures-core",
  "futures-util",
  "prost",
  "schemars 1.2.3",
@@ -1096,6 +1094,7 @@ dependencies = [
  "arrow-schema",
  "connector-sdk",
  "futures-core",
+ "futures-util",
  "jsonschema",
  "prost",
  "prost-types",
@@ -1105,6 +1104,7 @@ dependencies = [
  "serde_json",
  "substrait",
  "thiserror 2.0.21",
+ "tokio",
  "zeroize",
 ]
 

@@ -73,7 +73,7 @@ The connector SDK consists of four crates: `connector-sdk`, `connector-adbc`,
 | Crate | Responsibility | Does not hold |
 | --- | --- | --- |
 | `analytics-types` | The Rust representation of Analytics types and their conversion to and from Arrow schemas and extension types | Data source knowledge |
-| `connector-sdk` | The `Connector` trait, its component traits, and the flows it provides (pushdown planning, planned reads with the schema check and value conversion, and error classification), connector lifecycle, metadata and type-mapping contracts, the comparison of two observations of one table, Substrait validation, complete-request planning contracts, executable-query state, output-schema enforcement, cancellation, deadlines, error classification, and secret-safe errors. Its `runtime` module implements the contract's units and calling conventions for callers: dispatch by Connector name, option validation, unit lifetimes, the session lease and usability, lazy reads, synchronous metadata requests and the cancellations callers pass to them, cancellation, the timeout watcher, and panic containment. Its `conformance` module, behind the feature of that name, is the conformance suite that connector crates run through `runtime` with their fixtures ([Tests](connector-implementation.md#tests)) | The C ABI, ADBC, native Query Engine plans or residual evaluation, and knowledge of any particular Data Source |
+| `connector-sdk` | The `Connector` trait, its component traits, and the flows it provides (pushdown planning, planned reads with the schema check and value conversion, and error classification), connector lifecycle, metadata and type-mapping contracts, the comparison of two observations of one table, Substrait validation, complete-request planning contracts, executable-query state, output-schema enforcement, cancellation, deadlines, error classification, and secret-safe errors. Behind its `tokio` feature, source reads over a tokio runtime that a direct-access Connector holds (`ExecutionOutput::blocking`). Its `runtime` module implements the contract's units and calling conventions for callers: dispatch by Connector name, option validation, unit lifetimes, the session lease and usability, lazy reads, synchronous metadata requests and the cancellations callers pass to them, cancellation, the timeout watcher, and panic containment. Its `conformance` module, behind the feature of that name, is the conformance suite that connector crates run through `runtime` with their fixtures ([Tests](connector-implementation.md#tests)) | The C ABI, ADBC, native Query Engine plans or residual evaluation, and knowledge of any particular Data Source |
 | `connector-adbc` | The ADBC access implementation provided by the connector SDK: the `AdbcConnector` trait and the `Adbc<C>` access component built from it (loading drivers through the ADBC driver manager and checking their versions, passing options, opening Data Sources and connecting sessions), running queries and receiving Arrow, cancellation, receiving ADBC errors, and classifying errors by ADBC status and SQL-standard SQLSTATE class where the Connector's error table does not match ([ADBC driver handling](#adbc-driver-handling)) | Deciding types, and knowledge of any particular Data Source |
 | `connector-odbc` | The ODBC access implementation provided by the connector SDK: the `OdbcConnector` trait and the `Odbc<C>` access component built from it (loading the libraries the Connector declares for its driver, building the connection string with its credentials, connecting sessions through the ODBC driver manager, and running the Connector's session statements on each new connection), running a statement and reading its result as Arrow through `arrow-odbc`, each column as the Arrow type the Connector chooses for its ODBC description or else as `arrow-odbc` derives, with statements and connection strings passed and text fetched as UTF-16, cancellation with `SQLCancel`, and classifying ODBC diagnostics: a failure after which the driver reports the connection dead as `connection`, and otherwise by SQLSTATE class where the Connector's error table does not match. It links the ODBC driver manager, the one native library in the SDK ([Reach ODBC sources through direct access](design/reach-odbc-sources-through-direct-access.md)) | Deciding types, and knowledge of any particular Data Source |
 | `connector-sql` | Processing common to SQL-speaking Data Sources, with either form of Data Source access: the `SqlConnector` trait and the catalog, planner, and executor components built from it, running catalog queries, the filter and projection rewrite rules over the Connector's semantic decisions, generating SQL from remote `LogicalPlan` values with the Connector's dialect, and sending the planned statement | Knowledge of any particular Data Source or native Query Engine plan |
@@ -881,7 +881,12 @@ read, registers its cancel handle with the timeout watcher and with the
 caller's cancellation, and pulls it to the end before returning. A direct-access
 implementation that uses an asynchronous reader crate keeps that runtime inside
 the implementation and waits for results within the component call; the
-runtime never leaves the component.
+runtime never leaves the component. With a tokio runtime, the access holds it
+as its library state (`Access::Library`) and starts each source read with
+`ExecutionOutput::blocking` or `ExecutionOutput::blocking_items`, which the
+SDK's `tokio` feature provides: each pull runs the stream's next step on the
+pulling thread until it yields or the read is cancelled, and the runtime's
+workers only drive I/O, timers, and the tasks the reader crate spawns.
 
 `AdbcQueryStream` is the state machine for one lazy ADBC query. Its
 `QueryState` enum encodes the current lifecycle phase. The stream and its cloneable
@@ -950,7 +955,10 @@ Cancellation propagates in this order:
      `AdbcQueryCancelHandle`). A cancellation recorded between steps keeps the
      next step from starting.
    - **Direct access:** the implementation's `ExecutionCancel` stops file
-     reads and source calls in progress.
+     reads and source calls in progress. A read started with
+     `ExecutionOutput::blocking` checks its cancel before its stream at every
+     step and drops the stream inside the runtime once cancelled, so a pull
+     after the cancel starts no source call.
 4. The pull in progress, or the stream's next pull, returns `cancellation`,
    whatever the source returned after being cancelled. A metadata request
    returns `cancellation`.

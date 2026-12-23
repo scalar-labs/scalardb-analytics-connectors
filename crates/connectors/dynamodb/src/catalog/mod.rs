@@ -62,7 +62,8 @@ impl Catalog<DynamoDbConnector> for DynamoDbCatalog {
         filter: &NameFilter,
     ) -> Result<ExecutionOutput<Listed<NamespacePath>>, ConnectorError> {
         let matches = matches(filter, NAMESPACE);
-        Ok(session.access().source_items(async move {
+        let runtime = &session.access().runtime;
+        Ok(ExecutionOutput::blocking_items(runtime, async move {
             Ok(matches
                 .then(namespace)
                 .map(Listed::Item)
@@ -81,7 +82,8 @@ impl Catalog<DynamoDbConnector> for DynamoDbCatalog {
         let listed = matches(namespaces, NAMESPACE);
         let tables = tables.clone();
         let client = session.access().client.clone();
-        Ok(session.access().source_items(async move {
+        let runtime = &session.access().runtime;
+        Ok(ExecutionOutput::blocking_items(runtime, async move {
             if !listed {
                 return Ok(Vec::new());
             }
@@ -115,7 +117,8 @@ impl Catalog<DynamoDbConnector> for DynamoDbCatalog {
     ) -> Result<ExecutionOutput<TableRecord<DynamoDbTable>>, ConnectorError> {
         let tables = tables.to_vec();
         let client = session.access().client.clone();
-        Ok(session.access().source_items(async move {
+        let runtime = &session.access().runtime;
+        Ok(ExecutionOutput::blocking_items(runtime, async move {
             let mut records = Vec::with_capacity(tables.len());
             for table in tables {
                 records.push(describe(&client, table).await?);

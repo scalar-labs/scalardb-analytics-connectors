@@ -421,6 +421,9 @@ impl Executor<DynamoDbConnector> for DynamoDbExecutor {
                 }
             }
         });
-        Ok(session.access().source_read(batches))
+        Ok(ExecutionOutput::blocking(
+            &session.access().runtime,
+            batches,
+        ))
     }
 }
