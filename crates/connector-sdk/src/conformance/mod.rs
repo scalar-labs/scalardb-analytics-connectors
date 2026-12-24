@@ -179,7 +179,14 @@ pub trait Fixture: Sync {
     /// source keeps producing rows for longer than [`SOURCE_STOP_BOUND`].
     ///
     /// The suite releases its stream after the first batch.
-    fn long_read(&self) -> Plan;
+    ///
+    /// `None` when the source returns no row of a query before the query
+    /// ends, such as a warehouse that makes a statement's result available
+    /// only once the statement has finished. No source query then runs
+    /// while a stream is read, so there is none for releasing the stream to
+    /// stop, and the suite skips [`Interruption::ReleasedStream`]. The
+    /// connector's README records why.
+    fn long_read(&self) -> Option<Plan>;
 
     /// Blocks table metadata requests for the returned table at the source
     /// until the returned block is dropped, and returns once the block holds.

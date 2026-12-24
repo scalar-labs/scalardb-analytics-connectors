@@ -111,8 +111,8 @@ impl Fixture for MysqlFixture {
         ReadPlan::new([SCHEMA, "slow"], vec![("n", i64(false))]).build()
     }
 
-    fn long_read(&self) -> Plan {
-        ReadPlan::new([SCHEMA, "endless"], vec![("n", i64(false))]).build()
+    fn long_read(&self) -> Option<Plan> {
+        Some(ReadPlan::new([SCHEMA, "endless"], vec![("n", i64(false))]).build())
     }
 
     /// MySQL reads `information_schema` from its data dictionary without

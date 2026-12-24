@@ -70,6 +70,7 @@
           }.${system};
           adbcDrivers = pkgs.callPackage ./nix/adbc-drivers.nix {
             postgresqlPin = dependencies.adbc_driver_postgresql;
+            databricksPin = dependencies.adbc_driver_databricks;
             mysqlPin = dependencies.adbc_driver_mysql;
             inherit platform;
           };
@@ -157,6 +158,7 @@
         {
           packages = {
             adbc-driver-postgresql = adbcDrivers.postgresql;
+            adbc-driver-databricks = adbcDrivers.databricks;
             adbc-driver-mysql = adbcDrivers.mysql;
           };
 

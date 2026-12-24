@@ -113,8 +113,8 @@ impl Fixture for OracleFixture {
         ReadPlan::new([SCHEMA, "SLOW"], vec![("N", decimal(10, 0, true))]).build()
     }
 
-    fn long_read(&self) -> Plan {
-        ReadPlan::new([SCHEMA, "ENDLESS"], vec![("N", decimal(10, 0, true))]).build()
+    fn long_read(&self) -> Option<Plan> {
+        Some(ReadPlan::new([SCHEMA, "ENDLESS"], vec![("N", decimal(10, 0, true))]).build())
     }
 
     /// The data dictionary views are read consistently without locks, so no

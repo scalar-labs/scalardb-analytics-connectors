@@ -4,6 +4,7 @@ use std::{
     sync::{
         Arc, Barrier, LazyLock, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+        mpsc,
     },
     task::{Context, Poll, Waker},
     thread,
@@ -22,7 +23,9 @@ use adbc_driver_manager::ManagedDriver;
 use adbc_ffi::FFI_AdbcDriverInitFunc;
 use arrow_array::{ArrayRef, Int64Array, RecordBatch, RecordBatchReader};
 use arrow_schema::{ArrowError, DataType, Field, Schema, SchemaRef};
-use connector_adbc::{AdbcConnection, AdbcDiagnostic, AdbcQueryStream, query};
+use connector_adbc::{
+    AdbcConnection, AdbcDiagnostic, AdbcQueryCancelHandle, AdbcQueryStream, query,
+};
 use connector_sdk::{ConnectorError, ErrorKind};
 use connector_sdk::{ErrorHandler, GenericErrorHandler};
 use futures_core::Stream;
@@ -55,6 +58,11 @@ enum BlockAt {
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long a cancel may take to return. A cancel must not block, and a
+/// cancel that waits for the fixture's blocked driver call waits until the
+/// test releases it, or for `TEST_TIMEOUT`.
+const CANCEL_RETURN_LIMIT: Duration = Duration::from_millis(500);
+
 type QueryPull = Poll<Option<std::result::Result<RecordBatch, ConnectorError>>>;
 type PullWorker = thread::JoinHandle<(QueryPull, AdbcQueryStream<Generic>)>;
 
@@ -76,6 +84,9 @@ fn public_query_covers_the_managed_connection_lifecycle() {
     cancellation_after_completion_is_a_noop_for_the_next_query();
     cancellation_between_reads_cancels_the_statement_before_releasing_it();
     cancellation_and_drop_are_linearized();
+    a_cancel_before_execution_keeps_the_statement_from_executing();
+    a_cancel_before_the_driver_begins_executing_returns_at_once_and_is_sent_again();
+    resending_a_cancel_stops_when_the_execute_call_returns();
 }
 
 fn happy_path_is_lazy_and_ordered() {
@@ -444,6 +455,98 @@ fn cancellation_and_drop_are_linearized() {
     }
 }
 
+/// A driver that stops only an execution in progress forgets a cancel that
+/// comes while the query is being set, so the stream itself keeps the
+/// statement from executing; otherwise the statement would run to its end.
+fn a_cancel_before_execution_keeps_the_statement_from_executing() {
+    let fixture = Fixture::running_until_cancelled(BlockAt::SetSql);
+    let stream = query(
+        &AdbcConnection::<Generic>::new(managed_connection()),
+        "select value",
+    );
+    let cancel = stream.cancel_handle();
+    let worker = pull_on_worker(stream);
+
+    fixture.wait_until_blocked(0);
+    cancel.try_cancel().unwrap();
+    fixture.release_block(0);
+    let (result, _stream) = worker.join().unwrap();
+
+    assert_cancelled(result);
+    assert_eq!(fixture.count(Event::Cancel), 1);
+    assert_eq!(fixture.count(Event::Execute), 0);
+    assert_eq!(fixture.count(Event::StatementDrop), 1);
+}
+
+/// A driver handed the statement may not have begun executing it when the
+/// cancel comes, and answers `invalid state`. The cancel returns at once,
+/// without waiting for the driver, and is sent again until the driver stops
+/// the execution.
+fn a_cancel_before_the_driver_begins_executing_returns_at_once_and_is_sent_again() {
+    let fixture = Fixture::running_until_cancelled(BlockAt::Execute);
+    let stream = query(
+        &AdbcConnection::<Generic>::new(managed_connection()),
+        "select value",
+    );
+    let cancel = stream.cancel_handle();
+    let worker = pull_on_worker(stream);
+
+    fixture.wait_until_blocked(0);
+    let cancelled = cancel_within_limit(cancel);
+    let execute_still_blocked = fixture.count(Event::BlockExit(BlockAt::Execute)) == 0;
+    fixture.release_block(0);
+    assert!(
+        matches!(cancelled, Some(Ok(()))),
+        "the cancel must return without waiting for the driver: {cancelled:?}"
+    );
+    assert!(execute_still_blocked);
+    let (result, _stream) = worker.join().unwrap();
+
+    assert_cancelled(result);
+    assert!(fixture.count(Event::Cancel) > 1);
+    assert_eq!(fixture.count(Event::Execute), 1);
+    assert_eq!(fixture.count(Event::StatementDrop), 1);
+}
+
+/// A driver that answers every cancel with `invalid state` never stops the
+/// execution; the cancel is resent only until the execute call returns, and
+/// the read still ends with the cancellation.
+fn resending_a_cancel_stops_when_the_execute_call_returns() {
+    let fixture = Fixture::rejecting_every_cancel(BlockAt::Execute, vec![batch(&[1])]);
+    let stream = query(
+        &AdbcConnection::<Generic>::new(managed_connection()),
+        "select value",
+    );
+    let cancel = stream.cancel_handle();
+    let worker = pull_on_worker(stream);
+
+    fixture.wait_until_blocked(0);
+    let cancelled = cancel_within_limit(cancel);
+    wait_for(|| fixture.count(Event::Cancel) > 1);
+    fixture.release_block(0);
+    assert!(
+        matches!(cancelled, Some(Ok(()))),
+        "the cancel must return without waiting for the driver: {cancelled:?}"
+    );
+    let (result, _stream) = worker.join().unwrap();
+
+    assert_cancelled(result);
+    let resent = fixture.count(Event::Cancel);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(fixture.count(Event::Cancel), resent);
+    assert_eq!(fixture.count(Event::Execute), 1);
+}
+
+/// Cancels from another thread; `None` when the cancel has not returned
+/// within `CANCEL_RETURN_LIMIT`.
+fn cancel_within_limit(cancel: AdbcQueryCancelHandle<Generic>) -> Option<Result<()>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = sender.send(cancel.try_cancel());
+    });
+    receiver.recv_timeout(CANCEL_RETURN_LIMIT).ok()
+}
+
 fn pull_on_worker(mut stream: AdbcQueryStream<Generic>) -> PullWorker {
     thread::spawn(move || {
         let result = pull(&mut stream);
@@ -535,15 +638,22 @@ impl Fixture {
             false,
             None,
             None,
+            DriverCancel::Any,
         )
     }
 
     fn failing_execute() -> Self {
-        Self::install(vec![], true, None, None)
+        Self::install(vec![], true, None, None, DriverCancel::Any)
     }
 
     fn stream_error() -> Self {
-        Self::install(vec![FixtureItem::Error], false, None, None)
+        Self::install(
+            vec![FixtureItem::Error],
+            false,
+            None,
+            None,
+            DriverCancel::Any,
+        )
     }
 
     fn blocking(block_at: BlockAt, batches: Vec<RecordBatch>) -> Self {
@@ -552,6 +662,34 @@ impl Fixture {
             false,
             Some((0, block_at)),
             None,
+            DriverCancel::Any,
+        )
+    }
+
+    /// A statement that runs until it is cancelled, after `block_at`
+    /// returns, whose driver stops only an execution in progress, as the
+    /// ADBC Driver Foundry's Go drivers do: a cancel at any other time is
+    /// answered with `invalid state` and forgotten.
+    fn running_until_cancelled(block_at: BlockAt) -> Self {
+        Self::install(
+            vec![],
+            false,
+            Some((0, block_at)),
+            None,
+            DriverCancel::OnlyWhileRunning,
+        )
+    }
+
+    /// A statement whose driver answers every cancel with `invalid state`,
+    /// as one that has not yet begun executing does, and whose execute call
+    /// returns `batches` once `block_at` is released.
+    fn rejecting_every_cancel(block_at: BlockAt, batches: Vec<RecordBatch>) -> Self {
+        Self::install(
+            batches.into_iter().map(FixtureItem::Batch).collect(),
+            false,
+            Some((0, block_at)),
+            None,
+            DriverCancel::Never,
         )
     }
 
@@ -561,6 +699,7 @@ impl Fixture {
             false,
             Some((0, block_at)),
             Some(0),
+            DriverCancel::Any,
         )
     }
 
@@ -569,6 +708,7 @@ impl Fixture {
         fail_execute: bool,
         block_at: Option<(usize, BlockAt)>,
         fail_cancel_statement: Option<usize>,
+        cancel: DriverCancel,
     ) -> Self {
         let fixture = Self {
             events: Arc::new(Mutex::new(Vec::new())),
@@ -582,6 +722,7 @@ impl Fixture {
             next_statement: Arc::new(AtomicUsize::new(0)),
             block_at,
             fail_cancel_statement,
+            cancel,
         });
         fixture
     }
@@ -641,6 +782,19 @@ struct FixturePlan {
     next_statement: Arc<AtomicUsize>,
     block_at: Option<(usize, BlockAt)>,
     fail_cancel_statement: Option<usize>,
+    cancel: DriverCancel,
+}
+
+/// When the fixture driver accepts a cancel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DriverCancel {
+    /// At any time.
+    Any,
+    /// Only while an execution is in progress; execute runs until it is
+    /// cancelled.
+    OnlyWhileRunning,
+    /// Never: every cancel is answered with `invalid state`.
+    Never,
 }
 
 struct StatementControl {
@@ -650,6 +804,10 @@ struct StatementControl {
     release_block: AtomicBool,
     fail_cancel: bool,
     cancelled: AtomicBool,
+    /// Set when a cancel stops only an execution in progress; with no
+    /// execution in progress, every cancel is answered `invalid state`.
+    cancels_only_executing: bool,
+    executing: AtomicBool,
 }
 
 impl StatementControl {
@@ -692,8 +850,36 @@ impl StatementControl {
                 Status::NotImplemented,
             ));
         }
+        if self.cancels_only_executing && !self.executing.load(SeqCst) {
+            return Err(Error::with_message_and_status(
+                "fixture has no active query to cancel",
+                Status::InvalidState,
+            ));
+        }
         self.cancelled.store(true, SeqCst);
         Ok(())
+    }
+
+    /// Runs the statement until it is cancelled, or fails once the test has
+    /// waited too long.
+    fn run_until_cancelled(&self) -> Result<()> {
+        self.executing.store(true, SeqCst);
+        let deadline = Instant::now() + TEST_TIMEOUT;
+        while !self.cancelled.load(SeqCst) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        self.executing.store(false, SeqCst);
+        if self.cancelled.load(SeqCst) {
+            Err(Error::with_message_and_status(
+                "fixture query was cancelled",
+                Status::Cancelled,
+            ))
+        } else {
+            Err(Error::with_message_and_status(
+                "fixture statement ran to its end without being cancelled",
+                Status::Internal,
+            ))
+        }
     }
 }
 
@@ -826,6 +1012,8 @@ impl Connection for FixtureConnection {
             release_block: AtomicBool::new(false),
             fail_cancel: self.plan.fail_cancel_statement == Some(statement_index),
             cancelled: AtomicBool::new(false),
+            cancels_only_executing: self.plan.cancel != DriverCancel::Any,
+            executing: AtomicBool::new(false),
         });
         self.plan
             .controls
@@ -955,6 +1143,9 @@ impl Statement for FixtureStatement {
     fn execute(&mut self) -> Result<Box<dyn RecordBatchReader + Send + 'static>> {
         self.plan.events.lock().unwrap().push(Event::Execute);
         self.control.block(BlockAt::Execute)?;
+        if self.plan.cancel == DriverCancel::OnlyWhileRunning {
+            self.control.run_until_cancelled()?;
+        }
         if self.plan.fail_execute {
             return Err(Error::with_message_and_status(
                 "fixture execute failure",

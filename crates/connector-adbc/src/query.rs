@@ -5,6 +5,8 @@ use std::{
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard},
     task::{Context, Poll},
+    thread,
+    time::Duration,
 };
 
 use adbc_core::{
@@ -18,6 +20,16 @@ use connector_sdk::{ConnectorError, ExecutionCancel};
 use futures_core::Stream;
 
 use crate::{AdbcConnection, AdbcConnector, error::stream_fallback_error};
+
+/// How long the thread that resends a cancel first waits before asking
+/// again a driver that has not yet begun executing the statement it was
+/// handed. The wait doubles after each refusal, up to
+/// [`CANCEL_RETRY_MAX_INTERVAL`].
+const CANCEL_RETRY_INTERVAL: Duration = Duration::from_millis(1);
+
+/// The longest wait between two resent cancels, for a driver that refuses
+/// them through a long execute call.
+const CANCEL_RETRY_MAX_INTERVAL: Duration = Duration::from_millis(64);
 
 /// Creates a query stream without sending anything to the source.
 ///
@@ -73,8 +85,12 @@ enum QueryState {
 enum QueryPreparation {
     /// The polling thread owns the request while `new_statement` is in progress.
     CreatingStatement,
-    /// The polling thread owns the statement while creating the result reader.
+    /// The polling thread owns the statement while setting its query, before
+    /// it is executed.
     CreatingReader(Arc<dyn CancelHandle>),
+    /// The polling thread owns the statement while the driver executes it and
+    /// creates the result reader.
+    Executing(Arc<dyn CancelHandle>),
 }
 
 struct QueryRequest {
@@ -201,35 +217,100 @@ impl<C> AdbcQueryCancelHandle<C> {
     /// has a statement. While a statement or reader call is in progress, or
     /// between reads while a result remains to be read, this method invokes
     /// the statement-scoped ADBC cancel handle, so the source query stops.
+    ///
+    /// Some drivers, such as those built on the ADBC Driver Foundry's Go
+    /// driver base, stop only an execution in progress and answer `invalid
+    /// state` otherwise, forgetting the request. Before execution, the
+    /// cancellation is therefore recorded whatever such a driver answers, so
+    /// that the statement is never executed. Once the statement is handed to
+    /// the driver's execute call, the driver may not have begun executing it
+    /// yet. A cancel answered with `invalid state` is then recorded, and a
+    /// thread of its own sends it again until the driver accepts it or the
+    /// execute call returns, so this method returns without waiting for the
+    /// driver.
     pub fn try_cancel(&self) -> Result<(), Error> {
         let mut state = lock_state(&self.state)?;
+        let mut resend = None;
         match &*state {
             QueryState::Pending(_) | QueryState::Preparing(QueryPreparation::CreatingStatement) => {
-                let retired = std::mem::replace(&mut *state, QueryState::Cancelled);
-                drop(state);
-                drop(retired);
-                Ok(())
+                // No statement yet: recording the cancellation keeps one
+                // from being created.
             }
-            QueryState::Ready(execution) => {
-                execution.cancel()?;
-                let retired = std::mem::replace(&mut *state, QueryState::Cancelled);
-                drop(state);
-                drop(retired);
-                Ok(())
-            }
-            QueryState::Preparing(QueryPreparation::CreatingReader(cancel_handle))
-            | QueryState::Reading(cancel_handle) => {
+            QueryState::Ready(execution) => execution.cancel()?,
+            QueryState::Preparing(QueryPreparation::CreatingReader(cancel_handle)) => {
                 // Keep the state locked so stream cleanup cannot release the
-                // statement while its native cancellation callback is running.
-                cancel_handle.try_cancel()?;
-                let retired = std::mem::replace(&mut *state, QueryState::Cancelled);
-                drop(state);
-                drop(retired);
-                Ok(())
+                // statement while its native cancellation callback is
+                // running.
+                match cancel_handle.try_cancel() {
+                    Err(error) if error.status != Status::InvalidState => return Err(error),
+                    _ => {}
+                }
             }
-            QueryState::Cancelled | QueryState::Finished => Ok(()),
+            QueryState::Preparing(QueryPreparation::Executing(cancel_handle)) => {
+                match cancel_handle.try_cancel() {
+                    Err(error) if error.status == Status::InvalidState => {
+                        resend = Some(Arc::clone(cancel_handle));
+                    }
+                    result => result?,
+                }
+            }
+            QueryState::Reading(cancel_handle) => cancel_handle.try_cancel()?,
+            QueryState::Cancelled | QueryState::Finished => return Ok(()),
+        }
+        let retired = std::mem::replace(&mut *state, QueryState::Cancelled);
+        drop(state);
+        drop(retired);
+        match resend {
+            Some(cancel_handle) => resend_cancel(Arc::clone(&self.state), cancel_handle),
+            None => Ok(()),
         }
     }
+}
+
+/// Starts a thread that sends `cancel_handle`'s cancel again while the
+/// driver answers `invalid state`, until it accepts it or its execute call
+/// returns.
+///
+/// The cancellation is already recorded as `Cancelled`. The polling thread,
+/// which owns the statement during the execute call, replaces that state
+/// with `Finished` once the call returns, before it releases the statement.
+/// While the state stays `Cancelled`, the execute call is therefore still in
+/// progress; the thread keeps the state locked while it calls the driver, so
+/// the statement cannot be released during the callback.
+fn resend_cancel(
+    state: Arc<Mutex<QueryState>>,
+    cancel_handle: Arc<dyn CancelHandle>,
+) -> Result<(), Error> {
+    thread::Builder::new()
+        .name("adbc-cancel-resend".to_owned())
+        .spawn(move || {
+            let mut interval = CANCEL_RETRY_INTERVAL;
+            loop {
+                thread::sleep(interval);
+                let Ok(query_state) = state.lock() else {
+                    return;
+                };
+                if !matches!(*query_state, QueryState::Cancelled) {
+                    return;
+                }
+                match cancel_handle.try_cancel() {
+                    Err(error) if error.status == Status::InvalidState => {}
+                    _ => return,
+                }
+                drop(query_state);
+                interval = (interval * 2).min(CANCEL_RETRY_MAX_INTERVAL);
+            }
+        })
+        .map(drop)
+        .map_err(|error| {
+            Error::with_message_and_status(
+                format!(
+                    "the cancellation is recorded, but the thread that resends it to the driver \
+                     could not be started, so the statement may run to its end: {error}"
+                ),
+                Status::Internal,
+            )
+        })
 }
 
 impl<C: AdbcConnector> CancelHandle for AdbcQueryCancelHandle<C> {
@@ -331,14 +412,14 @@ impl<C: AdbcConnector> Read<'_, C> {
         if let Err(error) = creation.statement.statement.set_sql_query(&creation.sql) {
             return self.finish_operation(is_creating_reader, self.classify(error));
         }
-        if let Err(error) = check_reader_creation(self.state) {
+        if let Err(error) = start_execution(self.state) {
             return Poll::Ready(Some(Err(self.classify(error))));
         }
 
         let reader = match creation.statement.statement.execute() {
             Ok(reader) => reader,
             Err(error) => {
-                return self.finish_operation(is_creating_reader, self.classify(error));
+                return self.finish_operation(is_executing, self.classify(error));
             }
         };
         let execution = QueryExecution {
@@ -351,7 +432,7 @@ impl<C: AdbcConnector> Read<'_, C> {
             Err(error) => return Poll::Ready(Some(Err(self.classify(error)))),
         };
         match &*query_state {
-            QueryState::Preparing(QueryPreparation::CreatingReader(_)) => {
+            QueryState::Preparing(QueryPreparation::Executing(_)) => {
                 *query_state = QueryState::Reading(Arc::clone(&execution.statement.cancel_handle));
                 drop(query_state);
                 self.read_batch(execution)
@@ -435,6 +516,25 @@ fn check_reader_creation(state: &Mutex<QueryState>) -> Result<(), Error> {
     check_operation(state, is_creating_reader, "reader creation")
 }
 
+/// Hands the statement to the driver's execute call: from here on a cancel
+/// asks the driver until it stops the execution.
+fn start_execution(state: &Mutex<QueryState>) -> Result<(), Error> {
+    let mut query_state = lock_state(state)?;
+    match std::mem::replace(&mut *query_state, QueryState::Finished) {
+        QueryState::Preparing(QueryPreparation::CreatingReader(cancel_handle)) => {
+            *query_state = QueryState::Preparing(QueryPreparation::Executing(cancel_handle));
+            Ok(())
+        }
+        QueryState::Cancelled => Err(cancelled_error()),
+        current => {
+            *query_state = current;
+            Err(invalid_state_error(
+                "execution started after its query state changed",
+            ))
+        }
+    }
+}
+
 fn check_reading(state: &Mutex<QueryState>) -> Result<(), Error> {
     check_operation(state, is_reading, "batch reading")
 }
@@ -469,6 +569,10 @@ fn is_creating_reader(state: &QueryState) -> bool {
         state,
         QueryState::Preparing(QueryPreparation::CreatingReader(_))
     )
+}
+
+fn is_executing(state: &QueryState) -> bool {
+    matches!(state, QueryState::Preparing(QueryPreparation::Executing(_)))
 }
 
 fn is_reading(state: &QueryState) -> bool {
