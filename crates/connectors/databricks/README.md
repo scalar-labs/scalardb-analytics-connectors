@@ -7,12 +7,12 @@ Data Source: the connector reads Unity Catalog through
 [type mapping](#type-mapping), whatever format or federated source holds a
 table's data.
 
-The [conformance suite](#tests) has passed once against an Azure
-Databricks workspace, but its cases that cancel a read, let it expire, or
-break its connection stopped the read before its statement reached the
-warehouse, so they did not show that a running statement stops
-([Known limitations](#known-limitations)). What the driver does was
-otherwise read from its source and its dependencies at the shipped version,
+The [conformance suite](#tests) has passed against an Azure Databricks
+workspace ([Compatibility](#compatibility)), but its cases that cancel a
+read, let it expire, or break its connection stopped the read before its
+statement reached the warehouse, so they did not show that a running
+statement stops ([Known limitations](#known-limitations)). What the driver
+does was otherwise read from its source and its dependencies at the shipped version,
 and what Databricks returns from its documentation and from the responses
 databricks-sql-go records in its tests. What none of these settles is
 marked as to verify, and [Known limitations](#known-limitations) lists
@@ -99,7 +99,7 @@ Both the workspace's requests and the downloads honour `HTTPS_PROXY`,
 
 | Dependency | Used for | Ships with the connector | Tested versions |
 | --- | --- | --- | --- |
-| ADBC Driver Foundry Driver for Databricks (Apache-2.0) | Data Source access | Yes | None: no workspace has been tested |
+| ADBC Driver Foundry Driver for Databricks (Apache-2.0) | Data Source access | Yes | go/v0.4.0 ([Compatibility](#compatibility)) |
 
 The driver is one self-contained shared library, built from Go with
 databricks-sql-go, Apache Thrift, Apache Arrow for Go, and Go's own TLS; its
@@ -316,17 +316,17 @@ against:
   fixture, which found its queries by the schema name in their text, saw
   none running, and its checks that a read stops at the source passed
   whether it stopped or not. The fixture now finds them without their text
-  ([Tests](#tests)); that this works in a workspace is to verify;
+  ([Tests](#tests)), and checks on every run that it does;
 - the workspace answers a rejected personal access token with `403
   Forbidden` and the reason `Invalid access token.`, which databricks-sql-go
   leaves out of its message, so a `403` is read as rejected credentials;
+- a service principal with a wrong OAuth secret is rejected as an
+  `authentication` error;
 - an HTTP path that names no warehouse is answered with `404`
   (`ENDPOINT_NOT_FOUND`), which is read as a retryable `connection` error.
 
 To verify against a workspace, each checked by the suite where it can be:
 
-- that the OAuth token endpoint answers a rejected service principal with
-  `invalid_client`;
 - whether opening a session waits for a stopped warehouse to start
   ([Warehouse start and cost](#warehouse-start-and-cost));
 - whether `DESCRIBE TABLE ... AS JSON` offers a table identifier, which
@@ -442,14 +442,14 @@ Only combinations that passed this crate's tests are listed.
 
 | Databricks | ADBC driver | Platform |
 | --- | --- | --- |
+| Azure Databricks SQL warehouse as of 2026-12-24 | go/v0.4.0 | Linux x86_64 (GitHub Actions) |
 
-None is listed yet: the suite has passed once, by hand, against an Azure
-Databricks workspace ([Known limitations](#known-limitations)).
-`.github/workflows/databricks-account.yml` runs it against that workspace
-weekly and when started by hand, as a service principal with OAuth
-machine-to-machine authentication, in the catalog `main` unless the
-repository variable `SCALAR_DB_ANALYTICS_CI_DATABRICKS_CATALOG` names
-another.
+The stop cases have the gap that [Known limitations](#known-limitations)
+describes. `.github/workflows/databricks-account.yml` runs the suite
+against that workspace weekly and when started by hand, as a service
+principal with OAuth machine-to-machine authentication, in the catalog
+`main` unless the repository variable
+`SCALAR_DB_ANALYTICS_CI_DATABRICKS_CATALOG` names another.
 
 ## Tests
 

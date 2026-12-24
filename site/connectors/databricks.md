@@ -124,7 +124,7 @@ The connector is in the packages of every platform.
 
 | Dependency | License | Included in the package | Tested version |
 | --- | --- | --- | --- |
-| ADBC Driver Foundry Driver for Databricks | Apache-2.0 | Yes | None yet ([Tested versions](#tested-versions)) |
+| ADBC Driver Foundry Driver for Databricks | Apache-2.0 | Yes | 0.4.0 ([Tested versions](#tested-versions)) |
 
 The package carries driver 0.4.0. The connector accepts driver versions from
 0.4.0 up to, but excluding, 0.5.0.[^driver]
@@ -348,12 +348,12 @@ materialized views and streaming tables.
 
 ## Tested versions
 
-No combination of Databricks, driver, and platform is listed as tested yet.
-The connector's conformance suite has passed once, run by hand against an
-Azure Databricks workspace with driver 0.4.0, and a weekly job now runs it
-against that workspace.
-Its unit tests and its tests of the driver against a local listener need no
-workspace.
+Tested by the connector's test suite against an Azure Databricks workspace,
+on 2026-12-24 and weekly thereafter, not for each pull request:
+
+| Databricks | ADBC driver | Platform |
+| --- | --- | --- |
+| SQL warehouse as of 2026-12-24 | 0.4.0 | Linux x86_64 |
 
 The full developer reference is the connector's
 [README](https://github.com/scalar-labs/scalardb-analytics-connectors/blob/main/crates/connectors/databricks/README.md).
