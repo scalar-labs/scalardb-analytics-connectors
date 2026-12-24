@@ -52,8 +52,8 @@
             "rustfmt"
           ];
           msrvToolchain = (fenix.packages.${system}.toolchainOf {
-            channel = "1.94.1";
-            sha256 = "sha256-zC8E38iDVJ1oPIzCqTk/Ujo9+9kx9dXq7wAwPMpkpg0=";
+            channel = "1.95.0";
+            sha256 = "sha256-gh/xTkxKHL4eiRXzWv8KP7vfjSk61Iq48x47BEDFgfk=";
           }).withComponents [
             "cargo"
             "rustc"

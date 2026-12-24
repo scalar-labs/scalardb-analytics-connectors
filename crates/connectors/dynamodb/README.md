@@ -92,8 +92,8 @@ SDKs do, so corporate CAs and VPC endpoints need no extra setting; on macOS
 `rustls-native-certs` reads it through the Security framework the system
 provides. No other exception. No dependency is installed by the user.
 
-The SDK's versions are pinned in the workspace manifest, and its minimum
-Rust version sets the workspace's `rust-version`.
+The SDK's versions are pinned in the workspace manifest, and the workspace's
+`rust-version` is no lower than its minimum Rust version.
 
 ## Source metadata
 
