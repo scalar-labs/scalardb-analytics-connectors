@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use analytics_types::{
     AnalyticsField, AnalyticsSchema, AnalyticsType, ArrayType, DecimalType, EnumType, MapType,
     StructType, TypeError,
@@ -111,7 +113,7 @@ fn invalid_extension_encodings_are_typed_errors() {
             (EXTENSION_TYPE_METADATA_KEY.to_owned(), "{}".to_owned()),
         ]
         .into_iter()
-        .collect(),
+        .collect::<HashMap<_, _>>(),
     );
     assert!(matches!(
         AnalyticsField::try_from_arrow(&unknown),
@@ -130,7 +132,7 @@ fn invalid_extension_encodings_are_typed_errors() {
             ),
         ]
         .into_iter()
-        .collect(),
+        .collect::<HashMap<_, _>>(),
     );
     assert!(matches!(
         AnalyticsField::try_from_arrow(&invalid_enum),
@@ -152,7 +154,7 @@ fn extension_metadata_spelling_does_not_change_analytics_equality() {
             ),
         ]
         .into_iter()
-        .collect(),
+        .collect::<HashMap<_, _>>(),
     );
 
     let parsed = AnalyticsField::try_from_arrow(&arrow).unwrap();
@@ -183,7 +185,7 @@ fn extension_metadata_spelling_does_not_change_analytics_equality() {
             ),
         ]
         .into_iter()
-        .collect(),
+        .collect::<HashMap<_, _>>(),
     );
     assert_eq!(
         AnalyticsField::try_from_arrow(&escaped)
@@ -264,7 +266,7 @@ fn malformed_extension_encodings_are_typed_errors() {
             (EXTENSION_TYPE_METADATA_KEY.to_owned(), "{}".to_owned()),
         ]
         .into_iter()
-        .collect(),
+        .collect::<HashMap<_, _>>(),
     );
     assert!(matches!(
         AnalyticsField::try_from_arrow(&wrong_storage),
@@ -274,7 +276,7 @@ fn malformed_extension_encodings_are_typed_errors() {
     let orphan_metadata = Field::new("id", DataType::Utf8, false).with_metadata(
         [(EXTENSION_TYPE_METADATA_KEY.to_owned(), "{}".to_owned())]
             .into_iter()
-            .collect(),
+            .collect::<HashMap<_, _>>(),
     );
     assert_eq!(
         AnalyticsField::try_from_arrow(&orphan_metadata),
