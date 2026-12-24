@@ -9,7 +9,7 @@ description = "ODBC access implementation for the connector SDK"
 
 [dependencies]
 # Keeps the arrow that arrow-odbc reads into on the workspace's arrow version.
-arrow = { version = "59.3.1", default-features = false }
+arrow = { version = "60.2.0", default-features = false }
 arrow-array.workspace = true
 # Reads ODBC result sets as Arrow; its odbc-api links the ODBC driver manager.
 # `wide` passes statements and connection strings to the driver as UTF-16, as

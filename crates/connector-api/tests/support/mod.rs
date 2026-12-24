@@ -604,7 +604,7 @@ impl Stream {
     pub fn schema(&mut self) -> Schema {
         let mut schema = FFI_ArrowSchema::empty();
         // SAFETY: the stream is live and the schema output is writable.
-        let status = unsafe { (self.0.get_schema.unwrap())(&mut self.0, &mut schema) };
+        let status = unsafe { (self.0.get_schema().unwrap())(&mut self.0, &mut schema) };
         assert_eq!(status, 0);
         Schema::try_from(&schema).unwrap()
     }
@@ -614,7 +614,7 @@ impl Stream {
         let schema = self.schema();
         let mut array = FFI_ArrowArray::empty();
         // SAFETY: the stream is live and the array output is writable.
-        let status = unsafe { (self.0.get_next.unwrap())(&mut self.0, &mut array) };
+        let status = unsafe { (self.0.get_next().unwrap())(&mut self.0, &mut array) };
         assert_eq!(status, 0, "the pull succeeds");
         if array.is_released() {
             return None;
@@ -628,11 +628,12 @@ impl Stream {
     pub fn pull(&mut self) -> Pull {
         let mut array = FFI_ArrowArray::empty();
         // SAFETY: the stream is live and the array output is writable.
-        let status = unsafe { (self.0.get_next.unwrap())(&mut self.0, &mut array) };
+        let status = unsafe { (self.0.get_next().unwrap())(&mut self.0, &mut array) };
         if status != 0 {
             // SAFETY: after a failed pull the stream returns a NUL-terminated
             // string owned by the stream.
-            let message = unsafe { CStr::from_ptr((self.0.get_last_error.unwrap())(&mut self.0)) };
+            let message =
+                unsafe { CStr::from_ptr((self.0.get_last_error().unwrap())(&mut self.0)) };
             return Pull::Failed(status, message.to_str().unwrap().to_owned());
         }
         if array.is_released() {
@@ -645,7 +646,7 @@ impl Stream {
     /// Releases the stream through its `release` callback.
     pub fn release(mut self) {
         // SAFETY: the stream is live and released once; the callback clears it.
-        unsafe { (self.0.release.unwrap())(&mut self.0) };
+        unsafe { (self.0.release().unwrap())(&mut self.0) };
     }
 }
 

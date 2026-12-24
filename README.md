@@ -98,9 +98,10 @@ nix develop
 direnv allow
 ```
 
-The workspace uses Rust 2024 and declares Rust 1.94.1 as its minimum supported
-version, which the AWS SDK for Rust that the DynamoDB connector reads through
-requires. The `msrv` shell supplies exactly Rust 1.94.1. Run the same checks as
+The workspace uses Rust 2024 and declares Rust 1.95.0 as its minimum supported
+version, which Apache Iceberg's Rust library requires; the AWS SDK for Rust that
+the DynamoDB connector reads through requires 1.94.1. The `msrv` shell supplies
+exactly Rust 1.95.0. Run the same checks as
 CI through the flake. The PostgreSQL and MySQL connectors' tests, the library's
 tests with their `postgresql` and `mysql` features, and `connector-odbc`'s tests
 also need Docker, which they use to start a PostgreSQL or MySQL server; the
